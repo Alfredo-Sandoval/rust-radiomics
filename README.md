@@ -125,7 +125,7 @@ Options are keyword-only:
 
 Extraction results expose `.features` and `.metadata`; exports expose `.report`,
 `.maps` and `.metadata`. The [Python guide](https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/docs/guide/python-api.md)
-covers settings, streaming voxel batches and errors.
+covers settings, per-lesion extraction, streaming voxel batches and errors.
 
 ## Parameter files
 
