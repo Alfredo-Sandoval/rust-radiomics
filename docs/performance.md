@@ -13,30 +13,28 @@ mask of 54,639 voxels.
 
 ## Against PyRadiomics
 
-PyRadiomics 3.1.1.dev111 (commit `8ed5793`) and the rustradiomics 1.0.0 wheel, published as
-`rustrad`, computed the 93 PyRadiomics intensity and texture features from the same float32
+PyRadiomics 3.1.1.dev111 (commit `8ed5793`) and rustradiomics 1.1.0 (commit
+`308d757`) computed the 93 PyRadiomics intensity and texture features from the same float32
 CT array, uint8 mask and spacing. The selection is 18 first-order, 24 GLCM, 16 GLRLM, 16
 GLSZM, 14 GLDM and 5 NGTDM features, with a 25 HU bin width, distance 1, the original image
 only and no resampling or normalization. rustradiomics used the PyRadiomics alternative for
 every calculation convention in [Parameters](guide/parameters.md#conventions). PyRadiomics
 built its SimpleITK images inside the timed call, and SimpleITK used one thread. A perfkit
-parity run found all 93 values within `rtol=1e-6` and `atol=1e-9`. The largest relative
-difference was 5.1e-8, in `firstorder_Mean`.
+parity run found all 93 values within `rtol=1e-6` and `atol=1e-9`.
 
-`perfkit benchmark pair` ran six rounds on 2026-11-24, with Python 3.13.18, NumPy 2.5.4 and
-SimpleITK 2.5.6. Each round started a fresh process per variant, which made one first call
-and seven warm calls. The table gives medians across rounds, and the speedup interval is
-perfkit's 97% interval of the warm-time ratio. The 1-minute load average stayed between 3.5
-and 4.4.
+`perfkit benchmark pair` ran six rounds on 2026-11-25. Each round started a fresh process
+per variant and measured one first call and seven warm calls. The warm time is the median
+of the six within-round medians. The table gives speedups as ratios of these
+medians. Parentheses give perfkit's 96.875% intervals from the paired rounds.
 
 | Variant | Warm (ms) | First call (ms) | Added peak footprint (MB) | Warm speedup |
 | --- | ---: | ---: | ---: | ---: |
-| PyRadiomics | 742.39 | 796.03 | 305.8 | 1× |
-| rustradiomics, 1 Rayon thread | 14.48 | 32.23 | 12.0 | 51× (51.1–51.6) |
-| rustradiomics, 18 Rayon threads | 5.37 | 23.86 | 29.9 | 138× (136–142) |
+| PyRadiomics | 713.92 | 765.67 | 303.2 | 1× |
+| rustradiomics, 1 Rayon thread | 13.86 | 30.07 | 11.7 | 52× (48.0–52.1) |
+| rustradiomics, 18 Rayon threads | 5.27 | 22.51 | 25.5 | 135× (129.5–144.1) |
 
 [`benchmarks/results/pyradiomics.json`](https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/benchmarks/results/pyradiomics.json)
-holds these values, and `docs/assets/speed.py` draws the README figure from it. The adapters
+holds these values. The adapters
 are in
 [`benchmarks/pyradiomics_callers.py`](https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/benchmarks/pyradiomics_callers.py),
 which also has an mlx-radiomics adapter with the same settings.

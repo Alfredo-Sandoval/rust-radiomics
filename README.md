@@ -2,8 +2,9 @@
 
 # rust radiomics
 
-Extract radiomics features and voxel maps on the CPU with native Rust,
-50 to 140 times faster than PyRadiomics.
+Extract radiomics features and voxel maps on the CPU with native Rust.
+On the LUNG1-001 lung CT, rustradiomics extracted 93 features 52× faster than
+PyRadiomics with one CPU thread and 135× faster with 18 threads on an Apple M5 Max.
 
 [![Python 3.13 to 3.15](https://img.shields.io/badge/Python-3.13%E2%80%933.15-3776AB?logo=python&logoColor=white)](#install)
 [![Rust 1.89 or later](https://img.shields.io/badge/Rust-1.89%2B-black?logo=rust)](#rust)
@@ -25,10 +26,13 @@ Extract radiomics features and voxel maps on the CPU with native Rust,
 | :--- | :--- |
 | Aligned image + integer label mask | ROI features, or one voxel map per feature in memory or as float32 NIfTI |
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Alfredo-Sandoval/rust-radiomics/main/docs/assets/speed-dark.svg">
-  <img src="https://raw.githubusercontent.com/Alfredo-Sandoval/rust-radiomics/main/docs/assets/speed-light.svg" alt="Bar chart of warm call time for 93 PyRadiomics features on the LUNG1-001 lung CT tumor: PyRadiomics 742 ms, rustradiomics 14.5 ms on one CPU thread (51 times faster) and 5.37 ms on 18 CPU threads (138 times faster)." width="100%">
-</picture>
+| 93 features from one lung CT tumor | Time | Speedup |
+| :--- | ---: | ---: |
+| PyRadiomics 3.1.1.dev111 | 714 ms | 1× |
+| rustradiomics, 1 CPU thread | 13.9 ms | **52×** |
+| rustradiomics, 18 CPU threads | 5.27 ms | **135×** |
+
+<sub>Median warm call on the NSCLC-Radiomics LUNG1-001 tumor (54,639 voxels), Apple M5 Max. See <a href="https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/docs/performance.md">Performance</a>.</sub>
 
 PyRadiomics feature names and parameter files, with configurable IBSI conventions. With
 PyRadiomics conventions selected, the 93 values agree with PyRadiomics within a relative
