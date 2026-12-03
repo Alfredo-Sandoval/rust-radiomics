@@ -168,6 +168,8 @@ mod workflows;
 
 mod native_first_order;
 
+pub mod ndimage;
+
 /// Re-export of the `indexmap` crate, whose `IndexMap` appears in [`ExtractionResult`],
 /// [`MapExport`] and [`VoxelSink::consume`].
 pub use indexmap;

@@ -5,6 +5,7 @@ use pyo3::types::{PyList, PyTuple};
 use radiomics::{Error, Family, Mode};
 mod arrays;
 mod config;
+mod ndimage;
 mod parameters;
 mod sinks;
 mod workflows;
@@ -87,5 +88,6 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     m.add_function(wrap_pyfunction!(crate::workflows::export, m)?)?;
     m.add_function(wrap_pyfunction!(crate::workflows::export_files, m)?)?;
+    crate::ndimage::register(m)?;
     Ok(())
 }
