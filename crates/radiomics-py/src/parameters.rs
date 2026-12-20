@@ -7,6 +7,20 @@ use radiomics::params::{self as core_parameters, Value};
 use std::path::PathBuf;
 
 #[pyfunction]
+pub(crate) fn image_ndim(py: Python<'_>, path: PathBuf) -> PyResult<usize> {
+    py.detach(|| radiomics::__private::image_ndim(&path))
+        .map_err(map_error)
+}
+
+#[pyfunction]
+pub(crate) fn pyradiomics_conventions(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    Ok(pythonize::pythonize_custom::<crate::workflows::Payload, _>(
+        py,
+        &radiomics::Settings::pyradiomics_conventions(),
+    )?)
+}
+
+#[pyfunction]
 pub(crate) fn load_params(py: Python<'_>, path: PathBuf) -> PyResult<Bound<'_, PyAny>> {
     let value = py
         .detach(|| core_parameters::load_params(&path))

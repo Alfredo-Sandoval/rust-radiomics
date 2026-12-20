@@ -19,13 +19,14 @@ in millimeters in the same order. `HostArray` wraps an array of any supported el
 
 ## Public surface
 
-Everything is reachable from the crate root or from four modules. The rest of the crate is
+Everything is reachable from the crate root or from five modules. The rest of the crate is
 private. The hidden `__private` module supports the Python binding and may change in any
 release.
 
 | Path | Contents |
 | --- | --- |
 | `radiomics::{extract, extract_files}` | Features or maps from arrays or from a NIfTI or NRRD pair |
+| `radiomics::{ArrayExtraction, FileExtraction}` | Builders for array and file extraction |
 | `radiomics::{extract_lesions, extract_lesions_files, label_lesions, Lesion, LesionOptions}` | ROI features for each connected lesion of a mask label |
 | `radiomics::{export, export_files}` | Voxel maps written as NIfTI files with a `features.json` report |
 | `radiomics::{Output, VoxelSink, SinkFactory, MapDtype}` | Delivery mode and streaming consumers |
@@ -38,6 +39,7 @@ release.
 | `radiomics::params` | `ExtractionParameters` (`from_yaml`, `from_file`), `load_params`, `parse_params`, `settings_from_params`, `Value` |
 | `radiomics::settings` | Convention enums of `Settings` and the per-filter settings structs of `TransformSettings` |
 | `radiomics::metadata` | `ExecutionMetadata`, `RuntimeMetadata`, `ImageGeometryPayload`, `FeatureValidity`, `Device`, `Precision` |
+| `radiomics::ndimage` | Standalone array operations in `distance`, `filters`, `interpolation`, `measurements` and `morphology` |
 
 Enums that can gain variants (`Error`, `Output`, `FeatureValue`, `Family`, `ImageType`,
 `MapDtype` and the convention enums) are `#[non_exhaustive]`, so a `match` on them needs a
@@ -78,6 +80,41 @@ and `Sync`.
 | `Output::Maps { dtype, max_bytes }` | Retain zero-background maps, with an optional byte limit |
 | `Output::Stream { dtype, sink }` | Send float32 batches to a `VoxelSink` |
 | `Output::PerImage { dtype, factory }` | Open a separate sink for each original or derived image through a `SinkFactory` |
+
+## Extraction builders
+
+`ArrayExtraction` borrows the image and mask. `FileExtraction` owns the paths and
+reads them when you run it. Both accept `settings` and `transforms` and default to
+the 93 features on the original image. Use `.roi()?` for scalars or `.run(output)?`
+for any `Output`, including a streaming sink.
+
+```rust
+use radiomics::{ArrayExtraction, FileExtraction, HostArray, Settings, ndarray::ArrayD};
+
+fn main() -> radiomics::Result<()> {
+    let image = HostArray::from(ArrayD::from_elem(vec![3, 4], 7_i16));
+    let mask = HostArray::from(ArrayD::from_elem(vec![3, 4], 1_u8));
+    let settings = Settings {
+        features: vec!["firstorder_Mean".into()],
+        ..Settings::pyradiomics_conventions()
+    };
+    let result = ArrayExtraction::new(&image, &mask)
+        .settings(settings.clone())
+        .spacing([2.0, 1.0])
+        .roi()?;
+    assert_eq!(result.metadata.roi_voxels, 12);
+
+    let files = FileExtraction::new("image.nii.gz", "mask.nii.gz").settings(settings);
+    let roi = files.roi()?;
+    println!("{:?}", roi.features);
+    Ok(())
+}
+```
+
+Only the array builder accepts `.spacing(...)`. The file builder reads spacing from
+the input and accepts `.image_settings(...)` for resampling. Its `.parameters(params)`
+method replaces all three blocks with an `ExtractionParameters` value. Later setters
+replace the corresponding blocks. Validation runs at extraction time.
 
 ## ROI features from arrays
 
@@ -217,6 +254,26 @@ Export refuses an occupied output directory unless `overwrite` is set. Array `ex
 an `ExportOptions` with the same fields plus `spacing` and `allow_synthetic_geometry`.
 `ExtractionParameters::from_yaml` parses a document held in a string. The [parameter
 guide](parameters.md) lists the supported keys.
+
+## Image operations
+
+The `radiomics::ndimage` modules take `ndarray` views in array axis order.
+`measurements::label` accepts connectivity as an integer. Use 1 for face neighbors
+and the input rank for full connectivity. `interpolation::map_coordinates` and
+`interpolation::affine_transform` support orders 0 and 1 with constant or nearest
+boundaries. The Rust filtering primitive is `filters::correlate1d`. The Python
+`gaussian_filter1d` wrapper constructs its Gaussian weights.
+
+```rust
+use radiomics::{ndarray::array, ndimage::measurements::label};
+
+fn main() -> radiomics::Result<()> {
+    let mask = array![[1_u8, 0], [0, 1]].into_dyn();
+    assert_eq!(label(&mask.view(), 1)?.1, 2);
+    assert_eq!(label(&mask.view(), 2)?.1, 1);
+    Ok(())
+}
+```
 
 ## Catalog
 

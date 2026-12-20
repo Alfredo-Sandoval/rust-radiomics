@@ -1522,11 +1522,20 @@ fn decode_nrrd(source: &Path) -> Result<Decoded> {
 // ------------------------------- public readers ------------------------------------------
 
 fn header_info(source: &Path) -> Result<Header> {
-    if is_nifti_name(&file_name(source)) {
-        nifti_info(source)
+    let info = if is_nifti_name(&file_name(source)) {
+        nifti_info(source)?
     } else {
-        nrrd_info(source)
+        nrrd_info(source)?
+    };
+    if !matches!(info.dimension, 2 | 3) {
+        return invalid(format!("expected a 2D or 3D volume: {}", source.display()));
     }
+    Ok(info)
+}
+
+/// Read only the image header to select the rank for parameter validation.
+pub fn image_ndim(path: &Path) -> Result<usize> {
+    Ok(header_info(&require_volume_path(path)?)?.dimension)
 }
 
 /// Read a volume under mask (`integer`) or image rules (`_read`).
@@ -1536,9 +1545,6 @@ fn header_info(source: &Path) -> Result<Header> {
 fn read(path: &Path, integer: bool) -> Result<Volume> {
     let source = require_volume_path(path)?;
     let info = header_info(&source)?;
-    if info.dimension != 2 && info.dimension != 3 {
-        return invalid(format!("expected a 2D or 3D volume: {}", source.display()));
-    }
     if info.components != 1 {
         return invalid(format!(
             "expected a single-channel volume: {}",

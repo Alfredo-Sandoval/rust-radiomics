@@ -227,7 +227,7 @@ pub fn export_files(
     output_dir: &Path,
     options: &ExportFilesOptions,
 ) -> Result<MapExport> {
-    export_files_with_runtime(image_path, mask_path, output_dir, options, None)
+    export_files_with_runtime(image_path, mask_path, output_dir, options, None, None)
 }
 
 /// Export files with the calling Python interpreter recorded in both report and result.
@@ -237,6 +237,7 @@ pub fn export_files_with_runtime(
     output_dir: &Path,
     options: &ExportFilesOptions,
     python_version: Option<&str>,
+    params_path: Option<&Path>,
 ) -> Result<MapExport> {
     let default_settings = Settings::default();
     let default_transforms = TransformSettings::default();
@@ -266,7 +267,12 @@ pub fn export_files_with_runtime(
         origin: g.origin.clone(),
         direction: g.direction.clone(),
     });
-    let inputs = [source_image, source_mask];
+    // A parameter file is protected against replacement just like the source
+    // volumes, but only the volumes need detached-data checks.
+    let mut inputs = vec![source_image, source_mask];
+    if let Some(path) = params_path {
+        inputs.push(path.to_path_buf());
+    }
     let saved = publish_report_with_provenance(
         &pair.image.array,
         &pair.mask.array,
@@ -288,7 +294,7 @@ pub fn export_files_with_runtime(
             max_temporary_mib: options.max_scratch_mib,
             metadata_settings: Some(settings),
             voxel: true,
-            input_volumes: &inputs,
+            input_volumes: &inputs[..2],
         },
         ExportProvenance {
             array_dtype: None,

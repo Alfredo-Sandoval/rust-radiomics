@@ -22,9 +22,10 @@ result.features["original_glcm_Contrast"]
 ## Guide
 
 - [Getting started](guide/getting-started.md) covers installation and a first extraction.
-- [Python API](guide/python-api.md): the four operations, results, streaming and errors.
-- [Rust API](guide/rust-api.md): the same workflows from the `radiomics` crate.
-- [Parameters](guide/parameters.md): parameter files, `Settings` fields, spatial options and the 16 image types.
+- [Python API](guide/python-api.md) covers extraction, connected lesions, export and streaming.
+- [Image operations](guide/python-api.md#image-operations) lists the supported `ndimage` functions.
+- [Rust API](guide/rust-api.md) covers functions and builders in the `radiomics` crate.
+- [Parameters](guide/parameters.md) covers YAML files, grouped settings, spatial options and the 16 image types.
 - [Features](guide/features.md): the 200 feature names with IBSI identifiers, units and modes.
 - [Limits](guide/limits.md): input requirements and differences from mlx-radiomics.
 

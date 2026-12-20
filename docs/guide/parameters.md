@@ -37,18 +37,29 @@ rejected. Omitting `featureClass` selects the 93 default features.
 
 ### From Python
 
+Pass a path directly to a file workflow. The reader uses the NIfTI or NRRD header
+to validate the YAML for a 2D or 3D image.
+
+```python
+from rustradiomics import extract_files
+
+result = extract_files("image.nii.gz", "mask.nii.gz", params="params.yaml")
+```
+
+To reuse the same parameters for several images of the same rank, parse them once.
+
 ```python
 from rustradiomics import extract_files
 from rustradiomics.config.parameters import load_params, parse_params
 
 parsed = parse_params(load_params("params.yaml"), ndim=3)
-result = extract_files(
-    "image.nii.gz", "mask.nii.gz",
-    settings=parsed.settings,
-    image_settings=parsed.image_settings,
-    transforms=parsed.transforms,
-)
+result = extract_files("image.nii.gz", "mask.nii.gz", params=parsed)
 ```
+
+`extract_lesions_files` and `export_files` accept the same `params` argument. Passing
+any of `settings`, `image_settings` or `transforms` alongside it raises `InvalidInputError`.
+To modify one block, use `dataclasses.replace` on the parsed object or pass the three
+blocks separately. Array workflows accept `settings` and `transforms` directly.
 
 `load_params` reads a UTF-8 YAML file into an ordered mapping, with anchors, merge keys
 and plain-scalar typing. `parse_params(params, ndim=...)` validates all three sections for
@@ -90,6 +101,39 @@ other imports.
 names and defaults. Defaults follow IBSI, even when PyRadiomics feature names or
 parameter files are used. `Settings.validate(ndim)` checks the fields for an image with
 the given number of axes. Extraction validates them again.
+
+### Grouped settings
+
+In Python, `with_groups` copies a `Settings` instance and updates only the fields
+you supply. The result is a regular frozen `Settings` object with the same flat
+fields in metadata. You can start with either convention set.
+
+```python
+from rustradiomics import Settings, list_features
+
+base = Settings.pyradiomics_conventions(label=2, features=list_features("glcm"))
+settings = base.with_groups(
+    binning={"bin_width": 10},
+    preprocessing={"normalize": True, "normalize_scale": 100},
+    texture={"distances": (1, 2)},
+    aggregation={"glcm_aggregation": "3d_average"},
+    voxel={"kernel_radius": 2},
+    conventions={"kurtosis": "excess"},
+)
+settings.validate(3)
+```
+
+| Group | Fields |
+| --- | --- |
+| `binning` | `bin_width`, `bin_count`, `bin_anchor`, `max_gray_levels` and the three `ivh_*` fields |
+| `preprocessing` | `normalize`, `normalize_scale`, `remove_outliers`, `voxel_array_shift` and all `resegment_*` fields |
+| `texture` | `distances`, `symmetrical_glcm`, `gldm_alpha`, `force2d_axis`, `slice_axis`, `neighborhood_radius` |
+| `voxel` | `kernel_radius`, `masked_kernel`, `scratch_mib` |
+| `aggregation` | The six [aggregation](#aggregation) fields |
+| `conventions` | The ten [convention](#conventions) fields |
+
+Set `label` and `features` on the constructor. A misplaced or unknown key raises
+`InvalidInputError` immediately. Values are checked by `validate(ndim)` or at extraction.
 
 ### Discretisation and preprocessing
 
@@ -162,9 +206,11 @@ follow IBSI. Select an alternative explicitly for the method you intend.
 fourth-moment ratio and the population covariance and keeps every other default. The
 matching parameter-file keys are `covarianceDivisor`, `ellipsoidArea`, `kurtosis`,
 `zeroVarianceMoments`, `ngtdmSingularCases`, `neighborhoodSupport`, `binOrigin`,
-`constantRoiBin`, `maskExtrapolation` and `splineBoundary`. In Rust,
-`Settings::pyradiomics_conventions()` returns the PyRadiomics alternative for every
-convention above.
+`constantRoiBin`, `maskExtrapolation` and `splineBoundary`. Python's
+`Settings.pyradiomics_conventions()` and Rust's `Settings::pyradiomics_conventions()`
+select the alternative for all ten rows. Python accepts the same keyword arguments as
+`Settings`, with explicit values taking precedence over the preset. For example,
+`Settings.pyradiomics_conventions(kurtosis="excess")` keeps the other nine alternatives.
 
 The gray-level count of normalized inverse difference and moment is the number of
 discretization bins, and histogram mode ties choose the bin closest to the mean and then

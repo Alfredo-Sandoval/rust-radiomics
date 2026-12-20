@@ -13,6 +13,12 @@ from numpy.typing import NDArray
 from rustradiomics import _native
 from rustradiomics._results import Lesion, MapExport, Result
 from rustradiomics._types import HostArray, MapDtype, VoxelSink, VoxelSinkFactory
+from rustradiomics.config.parameters import (
+    ExtractionParameters,
+    FileParameters,
+    load_params,
+    parse_params,
+)
 from rustradiomics.config.settings import Settings
 from rustradiomics.config.spatial import ImageSettings
 from rustradiomics.config.transforms import TransformSettings
@@ -78,10 +84,37 @@ def extract(
     return Result(features, metadata)
 
 
+def _file_parameters(
+    image_path: Path,
+    params: FileParameters | None,
+    settings: Settings | None,
+    image_settings: ImageSettings | None,
+    transforms: TransformSettings | None,
+) -> tuple[ExtractionParameters, Path | None]:
+    if params is None:
+        return ExtractionParameters(
+            settings if settings is not None else Settings(),
+            image_settings if image_settings is not None else ImageSettings(),
+            transforms if transforms is not None else TransformSettings(),
+        ), None
+    if settings is not None or image_settings is not None or transforms is not None:
+        raise InvalidInputError(
+            "params cannot be combined with settings, image_settings or transforms"
+        )
+    if isinstance(params, ExtractionParameters):
+        return params, None
+    try:
+        path = Path(params).expanduser()
+    except TypeError as exc:
+        raise InvalidInputError("params must be a YAML path or ExtractionParameters") from exc
+    return parse_params(load_params(path), ndim=_native.image_ndim(image_path)), path
+
+
 def extract_files(
     image_path: str | os.PathLike[str],
     mask_path: str | os.PathLike[str],
     *,
+    params: FileParameters | None = None,
     settings: Settings | None = None,
     image_settings: ImageSettings | None = None,
     transforms: TransformSettings | None = None,
@@ -90,14 +123,20 @@ def extract_files(
     sink: VoxelSink | None = None,
     sink_factory: VoxelSinkFactory | None = None,
 ) -> Result:
-    """Extract CPU features from a NIfTI or NRRD image and mask."""
+    """Extract CPU features from a NIfTI or NRRD image and mask.
+
+    Pass a YAML path or parsed ExtractionParameters as ``params`` to supply all
+    three settings blocks together. YAML is validated for the input image rank.
+    """
     _validate_request(mode, map_dtype, sink, sink_factory)
+    image = Path(image_path).expanduser()
+    options, _ = _file_parameters(image, params, settings, image_settings, transforms)
     features, metadata = _native.extract_files(
-        Path(image_path).expanduser(),
+        image,
         Path(mask_path).expanduser(),
-        settings if settings is not None else Settings(),
-        image_settings if image_settings is not None else ImageSettings(),
-        transforms if transforms is not None else TransformSettings(),
+        options.settings,
+        options.image_settings,
+        options.transforms,
         mode == "voxel",
         map_dtype,
         sink,
@@ -174,6 +213,7 @@ def extract_lesions_files(
     image_path: str | os.PathLike[str],
     mask_path: str | os.PathLike[str],
     *,
+    params: FileParameters | None = None,
     settings: Settings | None = None,
     image_settings: ImageSettings | None = None,
     transforms: TransformSettings | None = None,
@@ -183,15 +223,18 @@ def extract_lesions_files(
     """Extract ROI features for each connected lesion of a NIfTI or NRRD mask label.
 
     The pair is loaded and spatially processed once, and the label is split on the
-    processed grid described by ``metadata["image_geometry"]``.
+    processed grid described by ``metadata["image_geometry"]``. As in ``extract_files``,
+    ``params`` accepts a YAML path or parsed ExtractionParameters.
     """
     _check_lesion_selection(min_voxels, max_lesions)
+    image = Path(image_path).expanduser()
+    options, _ = _file_parameters(image, params, settings, image_settings, transforms)
     lesions = _native.extract_lesions_files(
-        Path(image_path).expanduser(),
+        image,
         Path(mask_path).expanduser(),
-        settings if settings is not None else Settings(),
-        image_settings if image_settings is not None else ImageSettings(),
-        transforms if transforms is not None else TransformSettings(),
+        options.settings,
+        options.image_settings,
+        options.transforms,
         min_voxels,
         max_lesions,
     )
@@ -253,6 +296,7 @@ def export_files(
     mask_path: str | os.PathLike[str],
     output_dir: str | os.PathLike[str],
     *,
+    params: FileParameters | None = None,
     settings: Settings | None = None,
     image_settings: ImageSettings | None = None,
     transforms: TransformSettings | None = None,
@@ -260,17 +304,23 @@ def export_files(
     scratch_dir: str | os.PathLike[str] | None = None,
     max_scratch_mib: int | None = None,
 ) -> MapExport:
-    """Export CPU voxel maps from a NIfTI or NRRD image and mask."""
+    """Export CPU voxel maps from a NIfTI or NRRD image and mask.
+
+    As in ``extract_files``, ``params`` accepts a YAML path or parsed ExtractionParameters.
+    """
     _check_export_options(overwrite, max_scratch_mib)
+    image = Path(image_path).expanduser()
+    options, params_path = _file_parameters(image, params, settings, image_settings, transforms)
     report, maps, metadata = _native.export_files(
-        Path(image_path).expanduser(),
+        image,
         Path(mask_path).expanduser(),
         Path(output_dir).expanduser().resolve(),
-        settings if settings is not None else Settings(),
-        image_settings if image_settings is not None else ImageSettings(),
-        transforms if transforms is not None else TransformSettings(),
+        options.settings,
+        options.image_settings,
+        options.transforms,
         overwrite,
         Path(scratch_dir).expanduser() if scratch_dir is not None else None,
         max_scratch_mib,
+        params_path,
     )
     return MapExport(Path(report), {name: Path(path) for name, path in maps.items()}, metadata)

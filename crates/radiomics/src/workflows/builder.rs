@@ -1,0 +1,157 @@
+//! Optional named arguments for the array and file extraction workflows.
+
+use std::path::PathBuf;
+
+use crate::params::ExtractionParameters;
+use crate::{
+    ExtractionResult, FeatureValue, HostArray, ImageSettings, Output, Result, Settings,
+    TransformSettings, extract, extract_files,
+};
+
+/// Build an [`extract`] call, borrowing the image and label mask.
+///
+/// ```
+/// use radiomics::{ArrayExtraction, HostArray, Settings, ndarray::ArrayD};
+/// # fn main() -> radiomics::Result<()> {
+/// let image = HostArray::from(ArrayD::from_elem(vec![3, 4], 7_i16));
+/// let mask = HostArray::from(ArrayD::from_elem(vec![3, 4], 1_u8));
+/// let result = ArrayExtraction::new(&image, &mask)
+///     .spacing([2.0, 1.0])
+///     .settings(Settings {
+///         features: vec!["firstorder_Mean".into()],
+///         ..Settings::default()
+///     })
+///     .roi()?;
+/// assert_eq!(result.metadata.roi_voxels, 12);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct ArrayExtraction<'a> {
+    image: &'a HostArray,
+    mask: &'a HostArray,
+    settings: Settings,
+    transforms: TransformSettings,
+    spacing: Option<Vec<f64>>,
+}
+
+impl<'a> ArrayExtraction<'a> {
+    /// Start with default features on the original image and unit spacing.
+    pub fn new(image: &'a HostArray, mask: &'a HostArray) -> Self {
+        Self {
+            image,
+            mask,
+            settings: Settings::default(),
+            transforms: TransformSettings::default(),
+            spacing: None,
+        }
+    }
+
+    /// Set millimetres per axis in array order.
+    pub fn spacing(mut self, spacing: impl Into<Vec<f64>>) -> Self {
+        self.spacing = Some(spacing.into());
+        self
+    }
+
+    /// Set feature selection, preprocessing and numerical conventions.
+    pub fn settings(mut self, settings: Settings) -> Self {
+        self.settings = settings;
+        self
+    }
+
+    /// Set the original and derived images to evaluate.
+    pub fn transforms(mut self, transforms: TransformSettings) -> Self {
+        self.transforms = transforms;
+        self
+    }
+
+    /// Extract one scalar per selected feature. Errors are those of [`extract`].
+    pub fn roi(&self) -> Result<ExtractionResult<FeatureValue>> {
+        self.run(Output::Roi)
+    }
+
+    /// Extract with any delivery mode. Errors are those of [`extract`].
+    pub fn run(&self, output: Output<'_>) -> Result<ExtractionResult<FeatureValue>> {
+        extract(
+            self.image,
+            self.mask,
+            &self.settings,
+            &self.transforms,
+            self.spacing.as_deref(),
+            output,
+        )
+    }
+}
+
+/// Build an [`extract_files`] call. Files are read only when extraction runs.
+///
+/// ```no_run
+/// use radiomics::{FileExtraction, params::ExtractionParameters};
+/// # fn main() -> radiomics::Result<()> {
+/// let params = ExtractionParameters::from_file("params.yaml", 3)?;
+/// let result = FileExtraction::new("image.nii.gz", "mask.nii.gz")
+///     .parameters(params)
+///     .roi()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct FileExtraction {
+    image: PathBuf,
+    mask: PathBuf,
+    params: ExtractionParameters,
+}
+
+impl FileExtraction {
+    /// Start with default features and the physical grid of the input files.
+    pub fn new(image: impl Into<PathBuf>, mask: impl Into<PathBuf>) -> Self {
+        Self {
+            image: image.into(),
+            mask: mask.into(),
+            params: ExtractionParameters::default(),
+        }
+    }
+
+    /// Replace all three settings blocks. Later calls can replace individual blocks.
+    pub fn parameters(mut self, params: ExtractionParameters) -> Self {
+        self.params = params;
+        self
+    }
+
+    /// Set feature selection, preprocessing and numerical conventions.
+    pub fn settings(mut self, settings: Settings) -> Self {
+        self.params.settings = settings;
+        self
+    }
+
+    /// Set mask correction and spatial resampling.
+    pub fn image_settings(mut self, image_settings: ImageSettings) -> Self {
+        self.params.image_settings = image_settings;
+        self
+    }
+
+    /// Set the original and derived images to evaluate.
+    pub fn transforms(mut self, transforms: TransformSettings) -> Self {
+        self.params.transforms = transforms;
+        self
+    }
+
+    /// Extract one scalar per selected feature. Errors are those of [`extract_files`].
+    pub fn roi(&self) -> Result<ExtractionResult<FeatureValue>> {
+        self.run(Output::Roi)
+    }
+
+    /// Extract with any delivery mode. Errors are those of [`extract_files`].
+    pub fn run(&self, output: Output<'_>) -> Result<ExtractionResult<FeatureValue>> {
+        extract_files(
+            &self.image,
+            &self.mask,
+            &self.params.settings,
+            &self.params.image_settings,
+            &self.params.transforms,
+            output,
+        )
+    }
+}

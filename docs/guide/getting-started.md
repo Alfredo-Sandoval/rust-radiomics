@@ -87,7 +87,7 @@ see [Technical notes](../technical.md#threading).
 
 ## Next steps
 
-- [Python API](python-api.md): the four core operations, derived images and streaming.
+- [Python API](python-api.md) covers extraction, export, connected lesions, streaming and image operations.
 - [Rust API](rust-api.md): the same workflows from Rust.
 - [Parameters](parameters.md): PyRadiomics YAML files, `Settings` fields and image types.
 - [Features](features.md): the 200 feature names with IBSI identifiers.

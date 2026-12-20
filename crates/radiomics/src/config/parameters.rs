@@ -15,7 +15,7 @@ use yaml_serde::Mapping;
 pub use yaml_serde::Value;
 
 /// Effective settings for one extraction.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExtractionParameters {
     /// Feature selection, discretisation and conventions.
     pub settings: Settings,

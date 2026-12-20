@@ -26,7 +26,8 @@ class Interpolation(Protocol):
         input: ArrayLike,
         coordinates: ArrayLike,
         output: DTypeLike | None = None,
-        order: int = 3,
+        *,
+        order: int,
         mode: str = "constant",
         cval: float = 0.0,
         prefilter: bool = True,
@@ -38,7 +39,8 @@ class Interpolation(Protocol):
         offset: ArrayLike = 0.0,
         output_shape: Sequence[int] | None = None,
         output: DTypeLike | None = None,
-        order: int = 3,
+        *,
+        order: int,
         mode: str = "constant",
         cval: float = 0.0,
         prefilter: bool = True,
@@ -160,7 +162,7 @@ def test_map_coordinates_matches_scipy(
     def run(
         nd: Interpolation, image: NDArray[np.generic], output: DTypeLike | None, cval: float
     ) -> NDArray[np.generic]:
-        return nd.map_coordinates(image, coordinates, output, order, mode, cval)
+        return nd.map_coordinates(image, coordinates, output, order=order, mode=mode, cval=cval)
 
     _compare_outputs(dtype, shape, rng, run)
 
@@ -225,7 +227,9 @@ def test_affine_transform_matches_scipy(
     def run(
         nd: Interpolation, image: NDArray[np.generic], output: DTypeLike | None, cval: float
     ) -> NDArray[np.generic]:
-        return nd.affine_transform(image, matrix, offset, out_shape, output, order, mode, cval)
+        return nd.affine_transform(
+            image, matrix, offset, out_shape, output, order=order, mode=mode, cval=cval
+        )
 
     _compare_outputs(dtype, shape, rng, run)
 
@@ -287,12 +291,28 @@ def test_radium_call_sites_match_scipy(case: str) -> None:
 def test_unsupported_arguments_raise_instead_of_approximating() -> None:
     image = np.zeros((4, 5))
     coordinates = np.zeros((2, 3))
-    with pytest.raises(InvalidInputError, match="order"):
-        rust.map_coordinates(image, coordinates)
+    for fn, arg in ((rust.map_coordinates, coordinates), (rust.affine_transform, np.eye(2))):
+        with pytest.raises(InvalidInputError, match="order is required.*order=0.*order=1"):
+            cast("Callable[..., object]", fn)(image, arg)
+        with pytest.raises(InvalidInputError, match="order"):
+            fn(image, arg, order=3)
     with pytest.raises(InvalidInputError, match="mode"):
         rust.map_coordinates(image, coordinates, order=1, mode="reflect")
     with pytest.raises(InvalidInputError, match="output arrays"):
         rust.affine_transform(image, np.eye(2), order=1, output=np.empty((4, 5)))
+
+
+def test_explicit_positional_order_is_still_supported() -> None:
+    image = np.arange(6.0).reshape(2, 3)
+    coords = [[0.5], [1.0]]
+    _assert_identical(
+        rust.map_coordinates(image, coords, None, 1, "nearest"),
+        scipy.map_coordinates(image, coords, order=1, mode="nearest"),
+    )
+    _assert_identical(
+        rust.affine_transform(image, np.eye(2), 0.5, None, None, 0, "nearest"),
+        scipy.affine_transform(image, np.eye(2), 0.5, order=0, mode="nearest"),
+    )
 
 
 def test_complex_coordinates_raise() -> None:

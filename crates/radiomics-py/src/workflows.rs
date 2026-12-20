@@ -293,7 +293,7 @@ pub(crate) fn export<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature=(image_path, mask_path, output_dir, settings, image_settings, transforms, overwrite, scratch_dir, max_scratch_mib))]
+#[pyo3(signature=(image_path, mask_path, output_dir, settings, image_settings, transforms, overwrite, scratch_dir, max_scratch_mib, params_path=None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn export_files<'py>(
     py: Python<'py>,
@@ -306,6 +306,7 @@ pub(crate) fn export_files<'py>(
     overwrite: bool,
     scratch_dir: Option<PathBuf>,
     max_scratch_mib: Option<u64>,
+    params_path: Option<PathBuf>,
 ) -> PyResult<Bound<'py, PyAny>> {
     use radiomics::__private;
     use radiomics::ExportFilesOptions;
@@ -326,6 +327,7 @@ pub(crate) fn export_files<'py>(
                 &output_dir,
                 &options,
                 Some(version),
+                params_path.as_deref(),
             )
         })
         .map_err(crate::map_error)?;

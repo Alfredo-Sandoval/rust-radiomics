@@ -72,6 +72,11 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(default_features, m)?)?;
     m.add_function(wrap_pyfunction!(crate::config::validate_settings, m)?)?;
     m.add_function(wrap_pyfunction!(crate::config::validate_block, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::parameters::image_ndim, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        crate::parameters::pyradiomics_conventions,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(crate::parameters::load_params, m)?)?;
     m.add_function(wrap_pyfunction!(
         crate::parameters::settings_from_params,

@@ -45,13 +45,16 @@
 //!
 //! # Overview
 //!
-//! Everything below is reachable from the crate root or from one of four small modules.
+//! Everything below is reachable from the crate root or a public module.
 //!
 //! **Extraction**
 //!
 //! - [`extract`] computes features or voxel maps from aligned in-memory arrays.
 //! - [`extract_files`] reads, aligns and optionally resamples a NIfTI or NRRD image and
 //!   mask pair first.
+//! - [`ArrayExtraction`] and [`FileExtraction`] build the same calls with named options.
+//! - [`extract_lesions`] and [`extract_lesions_files`] evaluate each connected lesion
+//!   separately. [`label_lesions`] returns the numbered mask.
 //! - [`Output`] selects the delivery: [`Output::Roi`] scalars, [`Output::Maps`] retained
 //!   maps, [`Output::Stream`] batches sent to one [`VoxelSink`], or [`Output::PerImage`]
 //!   with one sink per derived image from a [`SinkFactory`].
@@ -87,6 +90,8 @@
 //!   [`Volume`](crate::io::Volume) (an array with spacing, origin and direction) and the NIfTI and
 //!   NRRD readers.
 //! - [`metadata`] has the provenance records inside every result.
+//! - [`ndimage`] provides standalone interpolation, filtering, morphology,
+//!   measurements and distance transforms.
 //! - [`Error`] and [`Result`] are the error type and alias of every fallible function.
 //!
 //! # Voxel maps and sinks
@@ -138,9 +143,9 @@
 //!
 //! # Stability
 //!
-//! The items documented on this page, in [`io`], [`metadata`], [`params`] and
-//! [`settings`] are the public API and follow semantic versioning. The rest of the crate,
-//! which mirrors the file layout of mlx-radiomics, is private. A hidden module,
+//! The items documented on this page and in [`io`], [`metadata`], [`params`],
+//! [`settings`] and [`ndimage`] are the public API and follow semantic versioning.
+//! The rest of the crate is private. A hidden module,
 //! `__private`, supports the Python binding and may change in any release. Do not depend
 //! on it.
 //!
@@ -186,6 +191,7 @@ pub use crate::contracts::types::{MapDtype, VoxelSink};
 pub use crate::error::{Error, Result};
 pub use crate::imaging::io::HostArray;
 pub use crate::imaging::lesions::{LesionOptions, label_lesions};
+pub use crate::workflows::builder::{ArrayExtraction, FileExtraction};
 pub use crate::workflows::engine::{FeatureValue, Output, SinkFactory};
 pub use crate::workflows::exporting::{ExportFilesOptions, ExportOptions, export, export_files};
 pub use crate::workflows::extraction::{extract, extract_files};
@@ -197,6 +203,7 @@ pub(crate) use crate::contracts::types::{Features, Prepared, PreparedInput};
 /// any release.
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::imaging::io::image_ndim;
     pub use crate::workflows::exporting::{export_files_with_runtime, export_with_provenance};
     pub use crate::workflows::reporting::ExportProvenance;
 }

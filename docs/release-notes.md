@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**Python configuration.** `Settings.pyradiomics_conventions()` selects the ten Rust
+preset values and accepts keyword overrides. `Settings.with_groups` updates a copy by
+topic. File extraction, per-lesion extraction and export accept `params=` with a YAML
+path or parsed parameters. Passing explicit settings blocks alongside `params` raises
+`InvalidInputError`.
+
+**Image operations.** [`rustradiomics.ndimage`](guide/python-api.md#image-operations)
+adds 12 standalone functions for interpolation, smoothing, morphology, measurements
+and Euclidean distance. Pass `order=0` or `order=1` to both interpolation functions.
+Rust exposes the kernels under `radiomics::ndimage`.
+
+**Rust extraction builders.** [`ArrayExtraction` and `FileExtraction`](guide/rust-api.md#extraction-builders)
+offer named options for the existing extraction functions.
+
 **Connected lesions.** `extract_lesions` and `extract_lesions_files` split a mask label into
 its connected lesions and return ROI features for each one, largest first. `min_voxels` and
 `max_lesions` select the lesions to keep, and `label_lesions` returns the lesion map. The

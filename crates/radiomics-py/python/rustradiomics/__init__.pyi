@@ -1,3 +1,4 @@
+from rustradiomics import ndimage
 from rustradiomics._results import Lesion, MapExport, Result
 from rustradiomics._types import VoxelSink, VoxelSinkFactory
 from rustradiomics._workflows import (
@@ -37,4 +38,5 @@ __all__ = [
     "extract_lesions_files",
     "label_lesions",
     "list_features",
+    "ndimage",
 ]

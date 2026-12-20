@@ -7,6 +7,7 @@ arrays are not supported.
 """
 
 from collections.abc import Sequence
+from typing import overload
 
 import numpy as np
 from numpy.typing import ArrayLike, DTypeLike, NDArray
@@ -32,17 +33,44 @@ def _real(values: ArrayLike, name: str) -> NDArray[np.float64]:
     return np.asarray(array, dtype=np.float64)
 
 
+# The keyword form can omit output (and affine offset and shape). Keep the
+# positional SciPy calling convention for callers that supply those arguments.
+@overload
 def map_coordinates(
     input: ArrayLike,
     coordinates: ArrayLike,
     output: DTypeLike | None = None,
-    order: int = 3,
+    *,
+    order: int,
+    mode: str = "constant",
+    cval: float = 0.0,
+    prefilter: bool = True,
+) -> HostArray: ...
+@overload
+def map_coordinates(
+    input: ArrayLike,
+    coordinates: ArrayLike,
+    output: DTypeLike | None,
+    order: int,
+    mode: str = "constant",
+    cval: float = 0.0,
+    prefilter: bool = True,
+) -> HostArray: ...
+def map_coordinates(
+    input: ArrayLike,
+    coordinates: ArrayLike,
+    output: DTypeLike | None = None,
+    order: int | None = None,
     mode: str = "constant",
     cval: float = 0.0,
     prefilter: bool = True,
 ) -> HostArray:
     """Sample ``input`` at ``coordinates``, of shape ``(input.ndim, ...)``, by spline
-    interpolation of order 0 or 1, like ``scipy.ndimage.map_coordinates``."""
+    interpolation. Pass ``order=0`` for nearest neighbor or ``order=1`` for linear.
+    SciPy's default cubic interpolation is unavailable.
+    """
+    if order is None:
+        raise InvalidInputError("order is required: pass order=0 (nearest) or order=1 (linear)")
     image = np.asarray(input)
     return _native.ndimage_map_coordinates(
         image,
@@ -54,24 +82,52 @@ def map_coordinates(
     )
 
 
+@overload
 def affine_transform(
     input: ArrayLike,
     matrix: ArrayLike,
     offset: ArrayLike = 0.0,
     output_shape: Sequence[int] | None = None,
     output: DTypeLike | None = None,
-    order: int = 3,
+    *,
+    order: int,
+    mode: str = "constant",
+    cval: float = 0.0,
+    prefilter: bool = True,
+) -> HostArray: ...
+@overload
+def affine_transform(
+    input: ArrayLike,
+    matrix: ArrayLike,
+    offset: ArrayLike,
+    output_shape: Sequence[int] | None,
+    output: DTypeLike | None,
+    order: int,
+    mode: str = "constant",
+    cval: float = 0.0,
+    prefilter: bool = True,
+) -> HostArray: ...
+def affine_transform(
+    input: ArrayLike,
+    matrix: ArrayLike,
+    offset: ArrayLike = 0.0,
+    output_shape: Sequence[int] | None = None,
+    output: DTypeLike | None = None,
+    order: int | None = None,
     mode: str = "constant",
     cval: float = 0.0,
     prefilter: bool = True,
 ) -> HostArray:
     """Resample ``input`` at ``matrix @ o + offset`` for each output index ``o``, by spline
-    interpolation of order 0 or 1, like ``scipy.ndimage.affine_transform``.
+    interpolation. Pass ``order=0`` for nearest neighbor or ``order=1`` for linear.
+    SciPy's default cubic interpolation is unavailable.
 
     ``matrix`` may be ``(ndim, ndim)``, a diagonal ``(ndim,)``, or homogeneous
     ``(ndim + 1, ndim + 1)`` or ``(ndim, ndim + 1)``. ``output_shape`` defaults to the
     input shape.
     """
+    if order is None:
+        raise InvalidInputError("order is required: pass order=0 (nearest) or order=1 (linear)")
     image = np.asarray(input)
     offsets = _real(offset, "offsets")
     if offsets.ndim == 0:

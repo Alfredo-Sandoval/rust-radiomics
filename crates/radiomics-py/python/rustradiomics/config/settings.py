@@ -1,7 +1,8 @@
 """Feature selection and extraction settings for the CPU runtime."""
 
-from dataclasses import dataclass
-from typing import Literal
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Literal, Self, TypedDict, Unpack, cast
 
 from rustradiomics import _native
 from rustradiomics.errors import InvalidInputError
@@ -42,6 +43,87 @@ type BinOrigin = Literal["resegment-or-minimum", "zero-lattice"]
 type ConstantRoiBin = Literal["first", "middle"]
 type MaskExtrapolation = Literal["zero", "nearest"]
 type SplineBoundary = Literal["nearest", "mirror"]
+
+
+class BinningOptions(TypedDict, total=False):
+    bin_width: float
+    bin_count: int | None
+    bin_anchor: float | None
+    max_gray_levels: int | None
+    ivh_bin_width: float | None
+    ivh_bin_count: int | None
+    ivh_intensity_range: tuple[float, float] | None
+
+
+class PreprocessingOptions(TypedDict, total=False):
+    normalize: bool
+    normalize_scale: float
+    remove_outliers: float | None
+    resegment_range: tuple[float, ...] | None
+    resegment_mode: Literal["absolute", "relative", "sigma"]
+    resegment_outlier_sigma: float | None
+    resegment_shape: bool
+    voxel_array_shift: float
+
+
+class TextureOptions(TypedDict, total=False):
+    distances: tuple[int, ...]
+    symmetrical_glcm: bool
+    gldm_alpha: int
+    force2d_axis: int | None
+    slice_axis: int
+    neighborhood_radius: int
+
+
+class VoxelOptions(TypedDict, total=False):
+    kernel_radius: int
+    masked_kernel: bool
+    scratch_mib: int
+
+
+class AggregationOptions(TypedDict, total=False):
+    glcm_aggregation: DirectionalAggregation
+    glrlm_aggregation: DirectionalAggregation
+    glszm_aggregation: MatrixAggregation
+    gldzm_aggregation: MatrixAggregation
+    ngtdm_aggregation: MatrixAggregation
+    gldm_aggregation: MatrixAggregation
+
+
+class ConventionOptions(TypedDict, total=False):
+    covariance_divisor: CovarianceDivisor
+    ellipsoid_area: EllipsoidArea
+    kurtosis: Kurtosis
+    zero_variance_moments: ZeroVarianceMoments
+    ngtdm_singular_cases: NgtdmSingularCases
+    neighborhood_support: NeighborhoodSupport
+    bin_origin: BinOrigin
+    constant_roi_bin: ConstantRoiBin
+    mask_extrapolation: MaskExtrapolation
+    spline_boundary: SplineBoundary
+
+
+class SettingsOverrides(
+    BinningOptions,
+    PreprocessingOptions,
+    TextureOptions,
+    VoxelOptions,
+    AggregationOptions,
+    ConventionOptions,
+    total=False,
+):
+    label: int
+    features: tuple[str, ...]
+
+
+def _group_values(name: str, group: object, keys: frozenset[str]) -> Mapping[str, object]:
+    if not isinstance(group, Mapping):
+        raise InvalidInputError(f"{name} must be a mapping")
+    values = cast("Mapping[str, object]", group)
+    for key in values:
+        if key not in keys:
+            raise InvalidInputError(f"unknown {name} setting: {key!r}")
+    return values
 
 
 @dataclass(frozen=True)
@@ -90,6 +172,41 @@ class Settings:
     ivh_bin_width: float | None = None
     ivh_bin_count: int | None = None
     ivh_intensity_range: tuple[float, float] | None = None
+
+    @classmethod
+    def pyradiomics_conventions(cls, **overrides: Unpack[SettingsOverrides]) -> Self:
+        """Start with the Rust PyRadiomics preset, then apply any explicit settings."""
+        values = _native.pyradiomics_conventions()
+        values.update(overrides)
+        return cls(**values)
+
+    def with_groups(
+        self,
+        *,
+        binning: BinningOptions | None = None,
+        preprocessing: PreprocessingOptions | None = None,
+        texture: TextureOptions | None = None,
+        voxel: VoxelOptions | None = None,
+        aggregation: AggregationOptions | None = None,
+        conventions: ConventionOptions | None = None,
+    ) -> Self:
+        """Return a copy updated by group, preserving every unspecified field.
+
+        Use the same field names as the flat constructor, for example
+        ``Settings(label=2).with_groups(binning={"bin_count": 32}, voxel={"kernel_radius": 2})``.
+        """
+        updates: dict[str, object] = {}
+        for name, group, schema in (
+            ("binning", binning, BinningOptions),
+            ("preprocessing", preprocessing, PreprocessingOptions),
+            ("texture", texture, TextureOptions),
+            ("voxel", voxel, VoxelOptions),
+            ("aggregation", aggregation, AggregationOptions),
+            ("conventions", conventions, ConventionOptions),
+        ):
+            if group is not None:
+                updates.update(_group_values(name, group, schema.__optional_keys__))
+        return replace(self, **updates)
 
     def validate(self, ndim: int) -> None:
         """Validate these settings for an image with the given NumPy rank."""

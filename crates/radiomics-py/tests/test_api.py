@@ -20,7 +20,7 @@ import pytest
 import rustradiomics as r
 from numpy.typing import NDArray
 from rustradiomics._types import ExecutionMetadata, MapDtype, VoxelArray
-from rustradiomics.config.settings import Kurtosis
+from rustradiomics.config.settings import BinningOptions, Kurtosis, SettingsOverrides
 from rustradiomics.config.transforms import LoGSettings, MeanSettings
 from rustradiomics.errors import (
     InvalidInputError,
@@ -71,8 +71,10 @@ def test_public_namespace() -> None:
         "extract_lesions_files",
         "label_lesions",
         "list_features",
+        "ndimage",
     ]
     assert dir(r) == sorted(r.__all__)
+    assert callable(r.ndimage.map_coordinates)
     assert not hasattr(r, "run")
     assert r.__version__ == version("rustradiomics")
     assert r.__device__ == "cpu"
@@ -127,6 +129,61 @@ def test_settings_roundtrip() -> None:
     changed.validate(2)
     assert changed.bin_width == 3.5 and s.bin_width == 25
     assert r.Settings(bin_count=16, bin_width=cast("float", "unused")).validate(2) is None
+
+
+def test_pyradiomics_preset_and_overrides() -> None:
+    expected = r.Settings(
+        covariance_divisor="n",
+        ellipsoid_area="exact",
+        kurtosis="raw",
+        zero_variance_moments="nan",
+        ngtdm_singular_cases="unadjusted",
+        neighborhood_support="distances",
+        bin_origin="zero-lattice",
+        constant_roi_bin="middle",
+        mask_extrapolation="nearest",
+        spline_boundary="mirror",
+    )
+    assert r.Settings.pyradiomics_conventions() == expected
+    features = r.list_features("glcm")
+    changed = r.Settings.pyradiomics_conventions(
+        bin_width=5, label=2, features=features, kurtosis="excess"
+    )
+    assert changed == replace(expected, bin_width=5, label=2, features=features, kurtosis="excess")
+    assert r.Settings().kurtosis == "excess"
+    assert r.Settings.pyradiomics_conventions().kurtosis == "raw"
+
+
+def test_grouped_settings_preserve_flat_contract() -> None:
+    base = r.Settings.pyradiomics_conventions(label=2, features=("firstorder_Mean",))
+    assert SettingsOverrides.__optional_keys__ == asdict(base).keys()
+    grouped = base.with_groups(
+        binning={"bin_count": 16},
+        preprocessing={"normalize": True},
+        texture={"distances": (1, 2)},
+        voxel={"kernel_radius": 2},
+        aggregation={"glcm_aggregation": "2d_average"},
+        conventions={"bin_origin": "resegment-or-minimum"},
+    )
+    assert grouped == replace(
+        base,
+        bin_count=16,
+        normalize=True,
+        distances=(1, 2),
+        kernel_radius=2,
+        glcm_aggregation="2d_average",
+        bin_origin="resegment-or-minimum",
+    )
+    assert base.bin_count is None and base.bin_origin == "zero-lattice"
+    image = np.arange(16).reshape(4, 4)
+    result = r.extract(image, np.full_like(image, 2), spacing=(1, 1), settings=grouped)
+    assert result.metadata["settings"] == asdict(grouped)
+    with pytest.raises(InvalidInputError, match="unknown binning setting"):
+        base.with_groups(binning=cast(BinningOptions, {"kernel_radius": 1}))
+    with pytest.raises(InvalidInputError, match="binning must be a mapping"):
+        base.with_groups(binning=cast(BinningOptions, 42))
+    with pytest.raises(InvalidInputError, match="bin_width"):
+        base.with_groups(binning={"bin_width": -1}).validate(2)
 
 
 @pytest.mark.parametrize(

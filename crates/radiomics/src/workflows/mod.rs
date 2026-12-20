@@ -2,6 +2,7 @@
 //!
 //! Mirrors the `mlxradiomics/workflows` package.
 
+pub mod builder;
 pub mod derived;
 pub mod engine;
 pub mod exporting;

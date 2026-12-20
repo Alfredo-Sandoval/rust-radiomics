@@ -6,6 +6,7 @@ from numpy.typing import NDArray
 
 from rustradiomics._results import Lesion, MapExport, Result
 from rustradiomics._types import FloatArray, HostArray, MapDtype, VoxelSink, VoxelSinkFactory
+from rustradiomics.config.parameters import FileParameters
 from rustradiomics.config.settings import Settings
 from rustradiomics.config.spatial import ImageSettings
 from rustradiomics.config.transforms import TransformSettings
@@ -67,6 +68,7 @@ def extract_files(
     image_path: str | os.PathLike[str],
     mask_path: str | os.PathLike[str],
     *,
+    params: FileParameters | None = None,
     settings: Settings | None = None,
     image_settings: ImageSettings | None = None,
     transforms: TransformSettings | None = None,
@@ -80,6 +82,7 @@ def extract_files(
     image_path: str | os.PathLike[str],
     mask_path: str | os.PathLike[str],
     *,
+    params: FileParameters | None = None,
     settings: Settings | None = None,
     image_settings: ImageSettings | None = None,
     transforms: TransformSettings | None = None,
@@ -93,6 +96,7 @@ def extract_files(
     image_path: str | os.PathLike[str],
     mask_path: str | os.PathLike[str],
     *,
+    params: FileParameters | None = None,
     settings: Settings | None = None,
     image_settings: ImageSettings | None = None,
     transforms: TransformSettings | None = None,
@@ -106,6 +110,7 @@ def extract_files(
     image_path: str | os.PathLike[str],
     mask_path: str | os.PathLike[str],
     *,
+    params: FileParameters | None = None,
     settings: Settings | None = None,
     image_settings: ImageSettings | None = None,
     transforms: TransformSettings | None = None,
@@ -135,6 +140,7 @@ def extract_lesions_files(
     image_path: str | os.PathLike[str],
     mask_path: str | os.PathLike[str],
     *,
+    params: FileParameters | None = None,
     settings: Settings | None = None,
     image_settings: ImageSettings | None = None,
     transforms: TransformSettings | None = None,
@@ -159,6 +165,7 @@ def export_files(
     mask_path: str | os.PathLike[str],
     output_dir: str | os.PathLike[str],
     *,
+    params: FileParameters | None = None,
     settings: Settings | None = None,
     image_settings: ImageSettings | None = None,
     transforms: TransformSettings | None = None,

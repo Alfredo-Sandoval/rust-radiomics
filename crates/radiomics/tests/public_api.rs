@@ -11,11 +11,11 @@ use radiomics::params::{
 };
 use radiomics::settings::*;
 use radiomics::{
-    Error, ExportFilesOptions, ExportOptions, ExtractionResult, Family, FeatureSpec, FeatureValue,
-    IbsiInterpolation, ImageSettings, ImageType, Interpolator, Lesion, LesionOptions, MapDtype,
-    MapExport, Mode, Output, Result, Settings, SinkFactory, TransformSettings, VoxelSink,
-    default_features, export, export_files, extract, extract_files, extract_lesions,
-    extract_lesions_files, features, label_lesions, list_features,
+    ArrayExtraction, Error, ExportFilesOptions, ExportOptions, ExtractionResult, Family,
+    FeatureSpec, FeatureValue, FileExtraction, IbsiInterpolation, ImageSettings, ImageType,
+    Interpolator, Lesion, LesionOptions, MapDtype, MapExport, Mode, Output, Result, Settings,
+    SinkFactory, TransformSettings, VoxelSink, default_features, export, export_files, extract,
+    extract_files, extract_lesions, extract_lesions_files, features, label_lesions, list_features,
 };
 
 fn send_sync<T: Send + Sync + 'static>() {}
@@ -26,6 +26,8 @@ fn facade_types_are_thread_safe() {
     send_sync::<Settings>();
     send_sync::<TransformSettings>();
     send_sync::<ImageSettings>();
+    send_sync::<ArrayExtraction<'static>>();
+    send_sync::<FileExtraction>();
     send_sync::<ExtractionResult<FeatureValue>>();
     send_sync::<MapExport>();
     send_sync::<HostArray>();

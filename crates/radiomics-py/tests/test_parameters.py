@@ -5,12 +5,88 @@ from types import MappingProxyType
 
 import numpy as np
 import pytest
+import rustradiomics as rr
 from rustradiomics import Settings, extract
 from rustradiomics.config.parameters import (
     load_params,
     parse_params,
     settings_from_params,
 )
+from rustradiomics.errors import InvalidInputError
+
+FILES = Path(__file__).resolve().parents[2] / "radiomics/tests/data/w8"
+
+
+@pytest.mark.parametrize(
+    ("ndim", "suffix", "spacing"),
+    [(2, "nrrd", "[0.8, 1.2]"), (3, "nii.gz", "[1.5, 1.5, 2.0]")],
+)
+def test_file_workflows_use_yaml_or_parsed_parameters(
+    tmp_path: Path, ndim: int, suffix: str, spacing: str
+) -> None:
+    image = FILES / f"synth{ndim}d_image.{suffix}"
+    mask = FILES / f"synth{ndim}d_mask.{suffix}"
+    path = tmp_path / "params.yaml"
+    path.write_text(
+        f"setting: {{binWidth: 7, resampledPixelSpacing: {spacing}, padDistance: 1}}\n"
+        "featureClass: {firstorder: [Mean]}\n"
+        "imageType: {Original: {}, Square: {}}\n"
+    )
+    parsed = parse_params(load_params(path), ndim=ndim)
+    expected = rr.extract_files(
+        image,
+        mask,
+        settings=parsed.settings,
+        image_settings=parsed.image_settings,
+        transforms=parsed.transforms,
+    )
+    assert rr.extract_files(image, mask, params=path) == expected
+    assert rr.extract_files(image, mask, params=parsed) == expected
+    assert len(expected.features) == 2
+    assert expected.metadata["settings"]["bin_width"] == 7
+    assert expected.metadata["settings"]["kurtosis"] == "excess"
+    voxel = rr.extract_files(image, mask, params=str(path), mode="voxel", map_dtype="float32")
+    assert all(values.dtype == np.float32 for values in voxel.features.values())
+    assert voxel.features.keys() == expected.features.keys()
+    lesions = rr.extract_lesions_files(image, mask, params=path, max_lesions=1)
+    assert lesions == rr.extract_lesions_files(image, mask, params=parsed, max_lesions=1)
+    assert lesions[0].result.features.keys() == expected.features.keys()
+    saved = rr.export_files(image, mask, tmp_path / "maps", params=path)
+    assert saved.maps.keys() == expected.features.keys()
+    assert saved.metadata.get("image_geometry") == expected.metadata.get("image_geometry")
+    assert saved.metadata["settings"] == expected.metadata["settings"]
+
+
+def test_params_reject_conflicts_and_invalid_rank(tmp_path: Path) -> None:
+    path = tmp_path / "params.yaml"
+    with pytest.raises(InvalidInputError, match="params cannot be combined"):
+        rr.extract_files("absent", "absent", params=path, settings=rr.Settings())
+    with pytest.raises(InvalidInputError, match="params cannot be combined"):
+        rr.extract_lesions_files("absent", "absent", params=path, image_settings=rr.ImageSettings())
+    with pytest.raises(InvalidInputError, match="params cannot be combined"):
+        rr.export_files(
+            "absent", "absent", tmp_path, params=path, transforms=rr.TransformSettings()
+        )
+    with pytest.raises(InvalidInputError, match="missing params file"):
+        rr.extract_files("absent", "absent", params=path)
+    path.write_text("setting: {resampledPixelSpacing: [1, 1, 1]}\n")
+    with pytest.raises(InvalidInputError, match="one value per image axis"):
+        rr.extract_files(FILES / "synth2d_image.nrrd", "absent", params=path)
+
+
+def test_export_cannot_overwrite_parameter_input(tmp_path: Path) -> None:
+    path = tmp_path / "features.json"
+    content = "featureClass: {firstorder: [Mean]}\n"
+    path.write_text(content)
+    with pytest.raises(InvalidInputError, match="output aliases an input"):
+        rr.export_files(
+            FILES / "synth2d_image.nrrd",
+            FILES / "synth2d_mask.nrrd",
+            tmp_path,
+            params=path,
+            overwrite=True,
+        )
+    assert path.read_text() == content
 
 
 def test_load_parse_and_extract(tmp_path: Path) -> None:

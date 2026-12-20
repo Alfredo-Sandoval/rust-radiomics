@@ -6,10 +6,11 @@
 use indexmap::IndexMap;
 use ndarray::{ArrayD, ArrayView1, ArrayView2};
 use radiomics::io::{read_image, read_mask};
+use radiomics::params::ExtractionParameters;
+use radiomics::{ArrayExtraction, FileExtraction, extract, extract_files};
 use radiomics::{Error, ImageSettings, ImageType, Settings, TransformSettings};
 use radiomics::{FeatureValue, Output, SinkFactory};
 use radiomics::{MapDtype, VoxelSink};
-use radiomics::{extract, extract_files};
 use std::path::{Path, PathBuf};
 
 fn w8() -> PathBuf {
@@ -75,6 +76,62 @@ impl SinkFactory for Collect {
         self.events.push(("close".into(), image.into()));
         Ok(())
     }
+}
+
+#[test]
+fn builders_preserve_options_and_delivery() -> radiomics::Result<()> {
+    let image_path = w8().join("synth2d_image.nrrd");
+    let mask_path = w8().join("synth2d_mask.nrrd");
+    let image = read_image(&image_path)?;
+    let mask = read_mask(&mask_path)?;
+    let spatial = ImageSettings {
+        pad_distance: 2,
+        ..Default::default()
+    };
+    let expected = extract_files(
+        &image_path,
+        &mask_path,
+        &settings(),
+        &spatial,
+        &transforms(),
+        Output::Roi,
+    )?;
+    let files = FileExtraction::new(&image_path, &mask_path)
+        .settings(settings())
+        .image_settings(spatial.clone())
+        .transforms(transforms());
+    assert_eq!(files.roi()?, expected);
+    let params = ExtractionParameters {
+        settings: settings(),
+        image_settings: spatial,
+        transforms: transforms(),
+    };
+    assert_eq!(
+        FileExtraction::new(&image_path, &mask_path)
+            .parameters(params)
+            .roi()?,
+        expected
+    );
+    let arrays = ArrayExtraction::new(&image.array, &mask.array)
+        .spacing(image.spacing.clone())
+        .settings(settings())
+        .transforms(transforms());
+    assert_eq!(arrays.roi()?.features, expected.features);
+    let retained = || Output::Maps {
+        dtype: MapDtype::Float32,
+        max_bytes: None,
+    };
+    assert_eq!(
+        arrays.run(retained())?.features,
+        files.run(retained())?.features
+    );
+    assert!(
+        ArrayExtraction::new(&image.array, &mask.array)
+            .spacing([1.0])
+            .roi()
+            .is_err()
+    );
+    Ok(())
 }
 
 #[test]

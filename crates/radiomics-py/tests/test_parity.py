@@ -13,18 +13,6 @@ from rustradiomics.errors import InvalidInputError
 
 DATA = Path(__file__).resolve().parents[2] / "radiomics/tests/data/reference"
 GOLDENS = sorted((DATA / "golden").glob("*.mlx.json"))
-PYRADIOMICS = {
-    "covariance_divisor": "n",
-    "ellipsoid_area": "exact",
-    "kurtosis": "raw",
-    "zero_variance_moments": "nan",
-    "ngtdm_singular_cases": "unadjusted",
-    "neighborhood_support": "distances",
-    "bin_origin": "zero-lattice",
-    "constant_roi_bin": "middle",
-    "mask_extrapolation": "nearest",
-    "spline_boundary": "mirror",
-}
 
 
 @pytest.mark.parametrize("path", GOLDENS, ids=lambda path: path.name.removesuffix(".mlx.json"))
@@ -39,9 +27,8 @@ def test_w11_parity(path: Path) -> None:
     convention = kwargs.pop("convention")
     kwargs["distances"] = tuple(kwargs["distances"])
     features = tuple(record["features"]) or list_features(mode=record["mode"], ndim=image.ndim)
-    settings = Settings(
-        **(PYRADIOMICS if convention == "pyradiomics" else {}), **kwargs, features=features
-    )
+    build = Settings.pyradiomics_conventions if convention == "pyradiomics" else Settings
+    settings = build(**kwargs, features=features)
 
     mode = cast("Literal['roi', 'voxel']", record["mode"])
     spacing = cast("tuple[float, ...]", tuple(case["spacing"]))

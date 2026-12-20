@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from datetime import date, datetime, timedelta, timezone
 from enum import StrEnum
+from os import PathLike
 from pathlib import Path
 from typing import cast
 
@@ -20,6 +21,9 @@ class ExtractionParameters:
     settings: Settings
     image_settings: ImageSettings
     transforms: TransformSettings
+
+
+type FileParameters = str | PathLike[str] | ExtractionParameters
 
 
 def _build[T](factory: Callable[..., T], values: Mapping[str, object]) -> T:

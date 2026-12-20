@@ -16,8 +16,10 @@ All options are keyword-only.
 - Every operation accepts `settings=` (`Settings`) and `transforms=` (`TransformSettings`).
   Both default to the 93 default features on the original image.
 - Array operations accept `spacing=` in millimeters, in NumPy axis order.
-- File operations read spacing from the image. `extract_files` and `export_files` accept
-  `image_settings=` (`ImageSettings`) for resampling and mask correction.
+- File operations read spacing from the image and accept `image_settings=` (`ImageSettings`)
+  for resampling and mask correction. A [parameter file](parameters.md#from-python) or
+  parsed `ExtractionParameters` passed as `params=` supplies all three settings blocks.
+  Combining `params` with `settings`, `image_settings` or `transforms` raises `InvalidInputError`.
 - Array `export` accepts `allow_synthetic_geometry=` to acknowledge its synthetic grid.
 - Exports accept `overwrite=`, `scratch_dir=` and `max_scratch_mib=`.
 - Extraction accepts `mode=` (`"roi"` or `"voxel"`), `map_dtype=` (`"float64"` or
@@ -28,19 +30,19 @@ All options are keyword-only.
 ```python
 def extract(image, mask, *, settings=None, transforms=None, spacing=None,
             mode="roi", map_dtype="float64", sink=None, sink_factory=None) -> Result
-def extract_files(image_path, mask_path, *, settings=None, image_settings=None,
+def extract_files(image_path, mask_path, *, params=None, settings=None, image_settings=None,
                   transforms=None, mode="roi", map_dtype="float64",
                   sink=None, sink_factory=None) -> Result
 def export(image, mask, output_dir, *, settings=None, transforms=None, spacing=None,
            allow_synthetic_geometry=False, overwrite=False, scratch_dir=None,
            max_scratch_mib=None) -> MapExport
-def export_files(image_path, mask_path, output_dir, *, settings=None,
+def export_files(image_path, mask_path, output_dir, *, params=None, settings=None,
                  image_settings=None, transforms=None, overwrite=False,
                  scratch_dir=None, max_scratch_mib=None) -> MapExport
 def extract_lesions(image, mask, *, settings=None, transforms=None, spacing=None,
                     min_voxels=1, max_lesions=None) -> tuple[Lesion, ...]
-def extract_lesions_files(image_path, mask_path, *, settings=None, image_settings=None,
-                          transforms=None, min_voxels=1,
+def extract_lesions_files(image_path, mask_path, *, params=None, settings=None,
+                          image_settings=None, transforms=None, min_voxels=1,
                           max_lesions=None) -> tuple[Lesion, ...]
 def label_lesions(mask, *, label=1, min_voxels=1, max_lesions=None) -> NDArray[np.int32]
 def list_features(*families, mode="roi", ndim=None) -> tuple[str, ...]
@@ -68,6 +70,13 @@ saved.report                            # pathlib.Path to features.json
 saved.maps["original_firstorder_Mean"]  # pathlib.Path to a float32 NIfTI
 saved.metadata["settings"]              # effective extraction settings
 ```
+
+To use a YAML parameter file, call
+`extract_files("image.nii.gz", "mask.nii.gz", params="params.yaml")`.
+The file reader infers the rank and applies the file's feature, spatial and transform
+settings. The default conventions remain IBSI. To select the PyRadiomics preset
+programmatically, use `Settings.pyradiomics_conventions(features=("glcm_Contrast",))`.
+Both presets support [grouped updates](parameters.md#grouped-settings) with `with_groups`.
 
 ## Results
 
@@ -155,6 +164,43 @@ then `max_lesions` keeps the largest ones. Each `lesion.result` is the `Result` 
 on the processed grid, after any resampling. Both functions return ROI features. For
 voxel maps of one lesion, number the lesions with `label_lesions(mask)` and pass that map
 as the mask with `Settings(label=k)`.
+
+## Image operations
+
+`rustradiomics.ndimage` works on NumPy arrays independently of feature extraction.
+It implements the following subset of `scipy.ndimage` 1.18. SciPy is used only in
+the comparison tests.
+
+```python
+import numpy as np
+from rustradiomics import ndimage as ndi
+
+image = np.arange(9, dtype=np.float32).reshape(3, 3)
+mask = np.eye(3, dtype=np.uint8)
+coordinates = [[0.5, 1.0], [0.5, 1.0]]
+samples = ndi.map_coordinates(image, coordinates, order=1)  # [2.0, 4.0]
+labels = ndi.affine_transform(mask, np.eye(2), order=0)
+components, count = ndi.label(labels)  # three face-connected components
+distances = ndi.distance_transform_edt(mask, sampling=(2.0, 1.0))
+```
+
+| Functions | Supported options and limits |
+| --- | --- |
+| `map_coordinates`, `affine_transform` | Explicit `order=0` for nearest neighbor or `order=1` for linear interpolation. Modes are `constant` and `nearest`. `output` accepts an integer, float32 or float64 dtype. `prefilter` has no effect at these orders. |
+| `gaussian_filter1d` | Smoothing with `order=0`, all boundary modes, optional radius and output dtype or array |
+| `generate_binary_structure` | Connectivity 1 joins face neighbors. Connectivity equal to the rank includes corners. |
+| `binary_erosion`, `binary_dilation`, `binary_opening`, `binary_fill_holes`, `binary_propagation` | Default or generated connectivity structures, origin 0 and a newly allocated boolean array |
+| `label`, `find_objects` | `label` returns an int32 array and count. `find_objects` returns bounding slices or `None` for a missing label. |
+| `distance_transform_edt` | Finite scalar or per-axis sampling, float64 distances and optional int32 nearest-background indices |
+
+Omitting `order` on either interpolation function raises `InvalidInputError`.
+SciPy's cubic default is unsupported. Interpolating integer images preserves their
+dtype by default. Pass `output=np.float32` or `output=np.float64` to keep fractions.
+
+`ndi.label` treats all nonzero values as foreground and numbers components in scan
+order, using face connectivity by default. `label_lesions` selects one mask label,
+includes corner neighbors and numbers lesions by size. On the diagonal mask above,
+`label_lesions(mask)` assigns all three foreground pixels to one lesion.
 
 ## Streaming voxel batches
 

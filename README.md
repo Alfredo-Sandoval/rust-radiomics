@@ -52,6 +52,10 @@ pip install rustradiomics
 Needs Python 3.13, 3.14 or 3.15. PyPI has wheels for Apple silicon Macs. On other
 systems pip builds from source, which needs a Rust toolchain.
 
+The [unreleased APIs](https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/docs/release-notes.md#unreleased) in this checkout include
+connected lesions, `ndimage`, grouped settings and direct YAML input. To try them,
+run `python -m pip install ./crates/radiomics-py` from the repository root.
+
 ## Python API
 
 Start with image and mask files to preserve their physical geometry. Arrays use the
@@ -74,9 +78,11 @@ Add `mode="voxel"` for maps in memory. Use `export_files` to write voxel maps
 without retaining every map in memory. `export` and `export_files` always write
 voxel maps. For ROI values, use `result.features`.
 
-**Conventions:** defaults follow IBSI, even when using PyRadiomics feature names
-or parameter files. Select alternative definitions through individual `Settings`
-fields.
+Defaults follow IBSI, even when using PyRadiomics feature names or parameter
+files. To select all ten PyRadiomics conventions together, use
+`Settings.pyradiomics_conventions(bin_width=25, features=settings.features)`.
+Explicit fields override the preset. See [grouped settings](https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/docs/guide/parameters.md#grouped-settings)
+for configuring binning, preprocessing and other options together.
 
 ### Arrays and maps
 
@@ -104,11 +110,13 @@ saved.metadata["settings"]              # effective settings
 | ROI features | `extract(image, mask)` | `extract_files(image_path, mask_path)` | `Result[float]` |
 | Voxel maps in memory | `extract(image, mask, mode="voxel")` | `extract_files(image_path, mask_path, mode="voxel")` | `Result[NDArray[np.float64]]` |
 | Voxel maps on disk | `export(image, mask, output_dir)` | `export_files(image_path, mask_path, output_dir)` | `MapExport(report, maps, metadata)` |
+| Connected lesions | `extract_lesions(image, mask)` | `extract_lesions_files(image_path, mask_path)` | `tuple[Lesion, ...]` |
 
 Options are keyword-only:
 
 | Option | Sets |
 | :--- | :--- |
+| `params=` | All three settings blocks from a YAML path or parsed parameters for file inputs |
 | `settings=` | Features and binning |
 | `transforms=` | Derived images |
 | `image_settings=` | Resampling and mask correction for file inputs |
@@ -128,6 +136,16 @@ Extraction results expose `.features` and `.metadata`; exports expose `.report`,
 covers settings, per-lesion extraction, streaming voxel batches and errors.
 
 ## Parameter files
+
+Pass a YAML file directly to `extract_files`, `extract_lesions_files` or `export_files`.
+The image header supplies the number of axes. Use `params` on its own, without
+`settings`, `image_settings` or `transforms`.
+
+```python
+from rustradiomics import extract_files
+
+result = extract_files("image.nii.gz", "mask.nii.gz", params="params.yaml")
+```
 
 The supported PyRadiomics sections are `setting`, `imageType` and `featureClass`.
 Unsupported keys, image types and per-image overrides raise `InvalidInputError`.
@@ -185,15 +203,32 @@ by name.
 
 Calculation conventions such as kurtosis, shape covariance divisor, NGTDM
 singular cases and fixed-bin-size origin are independent `Settings` fields with
-IBSI defaults. Select each alternative explicitly; see
+IBSI defaults. You can select the PyRadiomics preset or set individual fields. See
 [Conventions](https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/docs/guide/parameters.md#conventions).
 The [feature catalog](https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/docs/guide/features.md#catalog) lists public names and
 their IBSI identifiers.
 
+## Image operations
+
+`rustradiomics.ndimage` provides 12 standalone operations for interpolation,
+Gaussian smoothing, morphology, connected components and Euclidean distance.
+These follow a [subset of the SciPy 1.18 API](https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/docs/guide/python-api.md#image-operations)
+and run without SciPy installed. Interpolation requires an explicit `order`.
+
+```python
+import numpy as np
+from rustradiomics import ndimage as ndi
+
+image = np.arange(9, dtype=np.float32).reshape(3, 3)
+labels, count = ndi.label(image > 4)
+samples = ndi.map_coordinates(image, [[0.5], [0.5]], order=1)  # [2.0]
+```
+
 ## Rust
 
-The `radiomics` crate is the engine behind the Python package and has the same four
-operations.
+The `radiomics` crate is the engine behind the Python package. It exposes the
+extraction and export functions, optional `ArrayExtraction` and `FileExtraction`
+builders, and standalone `ndimage` operations.
 
 ```toml
 [dependencies]
