@@ -1,7 +1,7 @@
 //! Interpolation: `map_coordinates` and `affine_transform`.
 //!
 //! Both functions port `NI_GeometricTransform` from SciPy 1.18.1, and `affine_transform`
-//! with a diagonal matrix ports `NI_ZoomShift`, for spline orders 0 and 1 in the
+//! with a diagonal matrix ports `NI_ZoomShift`, for spline orders 0, 1 and 3 in the
 //! `'constant'` and `'nearest'` modes. Each output value is formed with the same
 //! floating-point operations in the same order as SciPy, so results match it bit for bit:
 //!
@@ -15,6 +15,7 @@
 //! - The `f64` result is stored as [`OutputElement`] describes.
 
 use crate::error::{Error, Result};
+use crate::ndimage::cubic;
 use crate::ndimage::filters::fmadd;
 use ndarray::{ArrayBase, ArrayD, ArrayViewD, Axis, Data, Ix2, IxDyn, s};
 use num_traits::AsPrimitive;
@@ -84,14 +85,15 @@ impl OutputElement for f64 {
 ///
 /// `coordinates` has shape `(input.ndim(), *output_shape)`: entry `[a, p...]` is the
 /// position of output point `p` along input axis `a`. `order` is the spline order, 0
-/// (nearest sample, halves rounding up) or 1 (linear); SciPy's `prefilter` has no effect
-/// at these orders. Any input rank of at least 1 is supported.
+/// (nearest sample, halves rounding up), 1 (linear) or 3 (cubic B-spline). Order 3
+/// prefilters the input. For existing coefficients use [`map_coordinates_with_prefilter`].
 ///
 /// # Errors
 ///
 /// [`Error::InvalidInput`] for another order, a 0-d input, coordinates whose first axis
 /// does not match the input rank or that have no output axes, an empty input in
-/// [`ExtendMode::Nearest`], or order 1 on 64 or more axes.
+/// [`ExtendMode::Nearest`], or a tap count that overflows `usize`.
+/// [`Error::Memory`] if the coefficient grid or output exceeds its allocation limit.
 pub fn map_coordinates<T, O>(
     input: ArrayViewD<'_, T>,
     coordinates: ArrayViewD<'_, f64>,
@@ -103,7 +105,23 @@ where
     T: AsPrimitive<f64> + Send + Sync,
     O: OutputElement,
 {
-    let linear = linear_order(order)?;
+    map_coordinates_with_prefilter(input, coordinates, order, mode, cval, true)
+}
+
+/// Like [`map_coordinates`], with explicit control of the cubic spline prefilter.
+/// Pass `false` to sample coefficients directly. Orders 0 and 1 ignore this flag.
+pub fn map_coordinates_with_prefilter<T, O>(
+    input: ArrayViewD<'_, T>,
+    coordinates: ArrayViewD<'_, f64>,
+    order: usize,
+    mode: ExtendMode,
+    cval: f64,
+    prefilter: bool,
+) -> Result<ArrayD<O>>
+where
+    T: AsPrimitive<f64> + Send + Sync,
+    O: OutputElement,
+{
     if input.ndim() < 1 || coordinates.ndim() < 2 {
         return Err(invalid("input and output rank must be > 0"));
     }
@@ -122,7 +140,8 @@ where
     let grid = Grid::new(
         contiguous(&input),
         input.shape(),
-        linear,
+        order,
+        prefilter,
         mode,
         cval,
         points,
@@ -153,8 +172,8 @@ where
 ///
 /// [`Error::InvalidInput`] for another order, an empty `output_shape`, a 0-d input, a
 /// matrix or offset of the wrong shape, a diagonal matrix with an output rank different
-/// from the input rank, an empty input in [`ExtendMode::Nearest`], or order 1 on 64 or
-/// more axes; [`Error::Memory`] when the output size overflows `usize`.
+/// from the input rank, an empty input in [`ExtendMode::Nearest`], or a tap count
+/// that overflows `usize`. [`Error::Memory`] if the coefficient grid or output exceeds its limit.
 pub fn affine_transform<T, O>(
     input: ArrayViewD<'_, T>,
     matrix: ArrayViewD<'_, f64>,
@@ -168,7 +187,26 @@ where
     T: AsPrimitive<f64> + Send + Sync,
     O: OutputElement,
 {
-    let linear = linear_order(order)?;
+    affine_transform_with_prefilter(input, matrix, offset, output_shape, order, mode, cval, true)
+}
+
+/// Like [`affine_transform`], with explicit control of the cubic spline prefilter.
+/// Pass `false` to sample coefficients directly. Orders 0 and 1 ignore this flag.
+#[allow(clippy::too_many_arguments)]
+pub fn affine_transform_with_prefilter<T, O>(
+    input: ArrayViewD<'_, T>,
+    matrix: ArrayViewD<'_, f64>,
+    offset: &[f64],
+    output_shape: &[usize],
+    order: usize,
+    mode: ExtendMode,
+    cval: f64,
+    prefilter: bool,
+) -> Result<ArrayD<O>>
+where
+    T: AsPrimitive<f64> + Send + Sync,
+    O: OutputElement,
+{
     let rank = input.ndim();
     if rank < 1 || output_shape.is_empty() {
         return Err(invalid("input and output rank must be > 0"));
@@ -179,7 +217,8 @@ where
     let grid = Grid::new(
         contiguous(&input),
         input.shape(),
-        linear,
+        order,
+        prefilter,
         mode,
         cval,
         points,
@@ -193,16 +232,6 @@ where
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidInput(message.into())
-}
-
-fn linear_order(order: usize) -> Result<bool> {
-    match order {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err(invalid(format!(
-            "order must be 0 or 1; spline order {order} is not supported"
-        ))),
-    }
 }
 
 fn element_count(shape: &[usize]) -> Result<usize> {
@@ -225,7 +254,9 @@ struct Grid<'a, T> {
     strides: Vec<usize>,
     /// `n - 1` per axis, as SciPy compares it: an integer converted to `f64`.
     last: Vec<f64>,
-    linear: bool,
+    order: usize,
+    coefficients: Option<Vec<f64>>,
+    pad: f64,
     mode: ExtendMode,
     cval: f64,
 }
@@ -241,35 +272,52 @@ struct Tap {
     w_hi: f64,
 }
 
-impl<'a, T: AsPrimitive<f64>> Grid<'a, T> {
+impl<'a, T: AsPrimitive<f64> + Sync> Grid<'a, T> {
     fn new(
         data: &'a [T],
         shape: &[usize],
-        linear: bool,
+        order: usize,
+        prefilter: bool,
         mode: ExtendMode,
         cval: f64,
         points: usize,
     ) -> Result<Self> {
-        if linear && shape.len() >= usize::BITS as usize {
+        if !matches!(order, 0 | 1 | 3) {
+            return Err(invalid(format!("order must be 0, 1 or 3, got {order}")));
+        }
+        if (order + 1).checked_pow(shape.len() as u32).is_none() {
             return Err(invalid(format!(
-                "order 1 supports fewer than {} axes, got {}",
-                usize::BITS,
+                "order {order} has too many taps for {} axes",
                 shape.len()
             )));
         }
         if mode == ExtendMode::Nearest && data.is_empty() && points > 0 {
             return Err(invalid("mode 'nearest' cannot sample an empty input"));
         }
+        let filter = order == 3 && prefilter && !data.is_empty() && points > 0;
+        let pad = if filter && mode == ExtendMode::Nearest {
+            cubic::EDGE
+        } else {
+            0
+        };
+        let (coefficients, shape) = if filter {
+            let (values, dims) = cubic::coefficients(data, shape, mode, pad)?;
+            (Some(values), dims)
+        } else {
+            (None, shape.to_vec())
+        };
         let mut strides = vec![1usize; shape.len()];
         for axis in (0..shape.len().saturating_sub(1)).rev() {
             strides[axis] = strides[axis + 1] * shape[axis + 1];
         }
         Ok(Self {
             data,
-            shape: shape.to_vec(),
             strides,
             last: shape.iter().map(|&len| (len as i64 - 1) as f64).collect(),
-            linear,
+            shape,
+            order,
+            coefficients,
+            pad: pad as f64,
             mode,
             cval,
         })
@@ -279,13 +327,16 @@ impl<'a, T: AsPrimitive<f64>> Grid<'a, T> {
     /// `taps` has one entry per axis and is scratch space.
     #[inline(always)]
     fn evaluate(&self, taps: &mut [Tap], coordinate: impl Fn(usize) -> f64) -> f64 {
+        if self.order == 3 {
+            return self.cubic_at(coordinate);
+        }
         for (axis, tap) in taps.iter_mut().enumerate() {
             match self.locate(axis, coordinate(axis)) {
                 Some(found) => *tap = found,
                 None => return self.cval,
             }
         }
-        if !self.linear {
+        if self.order == 0 {
             let index: usize = taps.iter().map(|tap| tap.lo).sum();
             // SciPy accumulates from 0.0, which also turns a -0.0 sample into 0.0.
             return 0.0 + self.data[index].as_();
@@ -307,6 +358,49 @@ impl<'a, T: AsPrimitive<f64>> Grid<'a, T> {
         total
     }
 
+    // Evaluate in C order with the last axis varying fastest. Multiplying the
+    // sample by one weight at a time preserves SciPy's rounding at half-integers.
+    fn cubic_at(&self, coordinate: impl Fn(usize) -> f64) -> f64 {
+        let rank = self.shape.len();
+        let mut stack = [([0usize; 4], [0.; 4]); 3];
+        let mut heap;
+        let taps = if rank <= 3 {
+            &mut stack[..rank]
+        } else {
+            heap = vec![stack[0]; rank];
+            &mut heap[..]
+        };
+        for (axis, (indices, weights)) in taps.iter_mut().enumerate() {
+            let x = coordinate(axis) + self.pad;
+            if self.mode == ExtendMode::Constant && !(x >= 0. && x <= self.last[axis]) {
+                return self.cval;
+            }
+            let floor = x.floor();
+            *weights = cubic::weights(x - floor);
+            for (i, index) in indices.iter_mut().enumerate() {
+                let pos = (floor as i64).wrapping_add(i as i64 - 1);
+                *index = self.index(axis, pos) * self.strides[axis];
+            }
+        }
+        let mut total = 0.;
+        for point in 0..1usize << (2 * rank) {
+            let digit = |axis: usize| (point >> (2 * (rank - 1 - axis))) & 3;
+            let mut idx = 0;
+            for (axis, (indices, _)) in taps.iter().enumerate() {
+                idx += indices[digit(axis)];
+            }
+            let mut value = match &self.coefficients {
+                Some(data) => data[idx],
+                None => self.data[idx].as_(),
+            };
+            for (axis, (_, weights)) in taps.iter().enumerate() {
+                value *= weights[digit(axis)];
+            }
+            total += value;
+        }
+        total
+    }
+
     /// The taps along `axis` for coordinate `x`, or `None` when 'constant' mode puts the
     /// point outside the input.
     #[inline(always)]
@@ -316,7 +410,7 @@ impl<'a, T: AsPrimitive<f64>> Grid<'a, T> {
             return None;
         }
         let stride = self.strides[axis];
-        if self.linear {
+        if self.order == 1 {
             let floor = x.floor();
             let start = floor as i64;
             let w_lo = 1.0 - (x - floor);
@@ -702,6 +796,31 @@ mod tests {
             sample_1d(&values, &[-0.5, 0.5, 1.5], 0, ExtendMode::Constant),
             [-7.0, 20.0, 30.0]
         );
+    }
+
+    #[test]
+    fn cubic_reconstructs_samples_and_respects_prefilter() {
+        let values = [2., 4., 1., -3.];
+        for mode in [ExtendMode::Constant, ExtendMode::Nearest] {
+            let result = sample_1d(&values, &[0., 1., 2., 3.], 3, mode);
+            for (actual, expected) in result.iter().zip(values) {
+                assert!((actual - expected).abs() < 1e-12);
+            }
+        }
+        let input = arr1(&values).into_dyn();
+        let coords = arr1(&[0., 1., -0.1]).insert_axis(Axis(0)).into_dyn();
+        let raw: ArrayD<f64> = map_coordinates_with_prefilter(
+            input.view(),
+            coords.view(),
+            3,
+            ExtendMode::Constant,
+            -7.,
+            false,
+        )
+        .unwrap();
+        assert!((raw[0] - 16. / 6.).abs() < 1e-12);
+        assert!((raw[1] - 19. / 6.).abs() < 1e-12);
+        assert_eq!(raw[2], -7.);
     }
 
     #[test]

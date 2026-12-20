@@ -2,11 +2,79 @@
 
 use std::path::PathBuf;
 
+use rayon::prelude::*;
+
 use crate::params::ExtractionParameters;
 use crate::{
     ExtractionResult, FeatureValue, HostArray, ImageSettings, Output, Result, Settings,
     TransformSettings, extract, extract_files,
 };
+
+/// An independent ROI extraction that can run in [`extract_batch`].
+pub trait BatchCase: Sync {
+    /// Evaluate this case, preserving its individual settings and geometry.
+    fn extract_roi(&self) -> Result<ExtractionResult<FeatureValue>>;
+}
+
+impl BatchCase for ArrayExtraction<'_> {
+    fn extract_roi(&self) -> Result<ExtractionResult<FeatureValue>> {
+        self.roi()
+    }
+}
+
+impl BatchCase for FileExtraction {
+    fn extract_roi(&self) -> Result<ExtractionResult<FeatureValue>> {
+        self.roi()
+    }
+}
+
+/// Run ROI extractions in input order with at most `max_workers` cases in flight.
+///
+/// Pass a slice of [`ArrayExtraction`] or [`FileExtraction`] builders. Each entry
+/// in the returned vector holds that case's result or error. The shared Rayon
+/// pool also serves the parallel work inside each extraction.
+///
+/// # Errors
+/// [`crate::Error::InvalidInput`] if `max_workers` is zero.
+///
+/// ```no_run
+/// use radiomics::{FileExtraction, extract_batch};
+/// # fn main() -> radiomics::Result<()> {
+/// let cases = [
+///     FileExtraction::new("a.nii.gz", "a-mask.nii.gz"),
+///     FileExtraction::new("b.nii.gz", "b-mask.nii.gz"),
+/// ];
+/// for (index, result) in extract_batch(&cases, 2)?.into_iter().enumerate() {
+///     println!("case {index} returned {} features", result?.features.len());
+/// }
+/// # Ok(())
+/// # }
+/// ```
+pub fn extract_batch(
+    cases: &[impl BatchCase],
+    max_workers: usize,
+) -> Result<Vec<Result<ExtractionResult<FeatureValue>>>> {
+    if max_workers == 0 {
+        return Err(crate::Error::InvalidInput(
+            "max_workers must be positive".into(),
+        ));
+    }
+    if max_workers == 1 {
+        return Ok(cases.iter().map(BatchCase::extract_roi).collect());
+    }
+    let mut results = Vec::with_capacity(cases.len());
+    // Explicit windows also bound the number of live volumes when an inner
+    // parallel operation lets a Rayon worker pick up another case.
+    for window in cases.chunks(max_workers) {
+        results.extend(
+            window
+                .par_iter()
+                .map(BatchCase::extract_roi)
+                .collect::<Vec<_>>(),
+        );
+    }
+    Ok(results)
+}
 
 /// Build an [`extract`] call, borrowing the image and label mask.
 ///

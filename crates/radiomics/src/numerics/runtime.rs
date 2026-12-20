@@ -4,6 +4,52 @@
 
 use crate::{Error, Result};
 
+/// A quarter of physical RAM on platforms that report its size.
+pub(crate) fn retained_budget() -> usize {
+    static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        let ram = std::fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
+            s.lines()
+                .find(|s| s.starts_with("MemTotal:"))?
+                .split_whitespace()
+                .nth(1)?
+                .parse::<usize>()
+                .ok()?
+                .checked_mul(1024)
+        });
+        #[cfg(target_os = "macos")]
+        let ram = macos_physical_memory_bytes();
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let ram: Option<usize> = None;
+        ram.map_or(usize::MAX, |n| n / 4)
+    })
+}
+
+// Query in-process because a spawned child can keep an export directory lock alive.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_physical_memory_bytes() -> Option<usize> {
+    let mut bytes = 0_u64;
+    let mut len = size_of::<u64>();
+    // SAFETY: hw.memsize returns a uint64_t. The name is NUL-terminated, bytes
+    // and len are writable for the call, and a null newp requests a read only.
+    #[allow(unsafe_code)]
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            (&raw mut bytes).cast(),
+            &raw mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status == 0 && len == size_of::<u64>() {
+        usize::try_from(bytes).ok()
+    } else {
+        None
+    }
+}
+
 /// Full-sized, writable arrays for retained voxel maps. A large reused malloc
 /// block on macOS can otherwise fault in every page just to clear it.
 pub(crate) fn zeroed_map<T: num_traits::Zero + Copy + 'static>(

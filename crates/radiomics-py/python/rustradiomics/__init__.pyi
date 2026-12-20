@@ -1,4 +1,6 @@
 from rustradiomics import ndimage
+from rustradiomics._batch import BatchCase, BatchFailure, extract_batch
+from rustradiomics._catalog import FeatureSpec, feature_catalog, feature_info
 from rustradiomics._results import Lesion, MapExport, Result
 from rustradiomics._types import VoxelSink, VoxelSinkFactory
 from rustradiomics._workflows import (
@@ -17,7 +19,10 @@ from rustradiomics.config.transforms import ImageType, TransformSettings
 __version__: str
 __device__: str
 __all__ = [
+    "BatchCase",
+    "BatchFailure",
     "FEATURES",
+    "FeatureSpec",
     "IbsiInterpolation",
     "ImageSettings",
     "ImageType",
@@ -33,9 +38,12 @@ __all__ = [
     "export",
     "export_files",
     "extract",
+    "extract_batch",
     "extract_files",
     "extract_lesions",
     "extract_lesions_files",
+    "feature_catalog",
+    "feature_info",
     "label_lesions",
     "list_features",
     "ndimage",

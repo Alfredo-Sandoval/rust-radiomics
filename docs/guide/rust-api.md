@@ -27,6 +27,7 @@ release.
 | --- | --- |
 | `radiomics::{extract, extract_files}` | Features or maps from arrays or from a NIfTI or NRRD pair |
 | `radiomics::{ArrayExtraction, FileExtraction}` | Builders for array and file extraction |
+| `radiomics::{extract_batch, BatchCase}` | Ordered ROI results for a slice of cases with bounded concurrency |
 | `radiomics::{extract_lesions, extract_lesions_files, label_lesions, Lesion, LesionOptions}` | ROI features for each connected lesion of a mask label |
 | `radiomics::{export, export_files}` | Voxel maps written as NIfTI files with a `features.json` report |
 | `radiomics::{Output, VoxelSink, SinkFactory, MapDtype}` | Delivery mode and streaming consumers |
@@ -115,6 +116,33 @@ Only the array builder accepts `.spacing(...)`. The file builder reads spacing f
 the input and accepts `.image_settings(...)` for resampling. Its `.parameters(params)`
 method replaces all three blocks with an `ExtractionParameters` value. Later setters
 replace the corresponding blocks. Validation runs at extraction time.
+
+## Batch extraction
+
+Pass a slice of array or file builders to `extract_batch`. Each builder holds its
+own settings and geometry. A positive second argument caps the number of cases
+in flight. Use 1 for sequential processing. The full batch shares the Rayon pool.
+
+```rust
+use radiomics::{FileExtraction, extract_batch};
+
+fn main() -> radiomics::Result<()> {
+    let cases = [
+        FileExtraction::new("a.nii.gz", "a-mask.nii.gz"),
+        FileExtraction::new("b.nii.gz", "b-mask.nii.gz"),
+    ];
+    for (index, result) in extract_batch(&cases, 2)?.into_iter().enumerate() {
+        match result {
+            Ok(roi) => println!("{index} returned {} features", roi.features.len()),
+            Err(error) => eprintln!("case {index} failed with {error}"),
+        }
+    }
+    Ok(())
+}
+```
+
+Results retain input order. A failed case has its own `Err` entry and other cases
+continue. A zero concurrency limit returns an outer `Err` before processing begins.
 
 ## ROI features from arrays
 
@@ -260,8 +288,11 @@ guide](parameters.md) lists the supported keys.
 The `radiomics::ndimage` modules take `ndarray` views in array axis order.
 `measurements::label` accepts connectivity as an integer. Use 1 for face neighbors
 and the input rank for full connectivity. `interpolation::map_coordinates` and
-`interpolation::affine_transform` support orders 0 and 1 with constant or nearest
-boundaries. The Rust filtering primitive is `filters::correlate1d`. The Python
+`interpolation::affine_transform` support nearest neighbor (0), linear (1) and
+cubic B-spline (3) interpolation with constant or nearest boundaries. Order 3
+prefilters by default. To use existing spline coefficients, pass `false` as the
+last argument to `map_coordinates_with_prefilter` or `affine_transform_with_prefilter`.
+The Rust filtering primitive is `filters::correlate1d`. The Python
 `gaussian_filter1d` wrapper constructs its Gaussian weights.
 
 ```rust

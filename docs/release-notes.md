@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**Batch extraction.** [Python](guide/python-api.md#batch-extraction) and
+[Rust](guide/rust-api.md#batch-extraction) now expose `extract_batch` for ROI features
+across cases with bounded parallelism. Python accepts case IDs or an iterable of pairs.
+Use `on_error="collect"` to preserve failures alongside successful results.
+
+**Feature discovery.** Python's `feature_info` and `feature_catalog` expose the Rust
+definitions, including IBSI identifiers, titles and units, with short descriptions.
+
+**Streaming types.** Type checkers now reject ROI sinks and calls that pass both
+`sink` and `sink_factory`.
+
 **Python configuration.** `Settings.pyradiomics_conventions()` selects the ten Rust
 preset values and accepts keyword overrides. `Settings.with_groups` updates a copy by
 topic. File extraction, per-lesion extraction and export accept `params=` with a YAML
@@ -10,7 +21,8 @@ path or parsed parameters. Passing explicit settings blocks alongside `params` r
 
 **Image operations.** [`rustradiomics.ndimage`](guide/python-api.md#image-operations)
 adds 12 standalone functions for interpolation, smoothing, morphology, measurements
-and Euclidean distance. Pass `order=0` or `order=1` to both interpolation functions.
+and Euclidean distance. Interpolation defaults to cubic B-splines (`order=3`) and
+supports `prefilter=False`. Orders 0 and 1 retain nearest-neighbor and linear behavior.
 Rust exposes the kernels under `radiomics::ndimage`.
 
 **Rust extraction builders.** [`ArrayExtraction` and `FileExtraction`](guide/rust-api.md#extraction-builders)

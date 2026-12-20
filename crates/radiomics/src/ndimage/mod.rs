@@ -5,6 +5,7 @@
 //! Arrays use NumPy axis order. Work runs on rayon worker threads, and results do not
 //! depend on the thread count.
 
+mod cubic;
 pub mod distance;
 pub mod filters;
 pub mod interpolation;

@@ -7,7 +7,7 @@ use indexmap::IndexMap;
 use ndarray::{ArrayD, ArrayView1, ArrayView2};
 use radiomics::io::{read_image, read_mask};
 use radiomics::params::ExtractionParameters;
-use radiomics::{ArrayExtraction, FileExtraction, extract, extract_files};
+use radiomics::{ArrayExtraction, FileExtraction, extract, extract_batch, extract_files};
 use radiomics::{Error, ImageSettings, ImageType, Settings, TransformSettings};
 use radiomics::{FeatureValue, Output, SinkFactory};
 use radiomics::{MapDtype, VoxelSink};
@@ -76,6 +76,37 @@ impl SinkFactory for Collect {
         self.events.push(("close".into(), image.into()));
         Ok(())
     }
+}
+
+#[test]
+fn batch_preserves_order_and_individual_errors() -> radiomics::Result<()> {
+    let cases = [
+        FileExtraction::new(
+            w8().join("synth2d_image.nrrd"),
+            w8().join("synth2d_mask.nrrd"),
+        )
+        .settings(settings()),
+        FileExtraction::new("missing.nii", "missing-mask.nii"),
+        FileExtraction::new(
+            w8().join("synth3d_image.nii.gz"),
+            w8().join("synth3d_mask.nii.gz"),
+        )
+        .settings(settings()),
+    ];
+    for workers in [1, 2, 5] {
+        let results = extract_batch(&cases, workers)?;
+        assert_eq!(results.len(), 3);
+        for (result, case) in results.iter().zip(&cases) {
+            assert_eq!(result, &case.roi());
+        }
+        assert!(matches!(results[1], Err(Error::InvalidInput(_))));
+    }
+    assert!(extract_batch(&cases, 0).is_err());
+    let image = read_image(&w8().join("synth2d_image.nrrd"))?;
+    let mask = read_mask(&w8().join("synth2d_mask.nrrd"))?;
+    let arrays = [ArrayExtraction::new(&image.array, &mask.array).settings(settings())];
+    assert_eq!(extract_batch(&arrays, 2)?, vec![arrays[0].roi()]);
+    Ok(())
 }
 
 #[test]

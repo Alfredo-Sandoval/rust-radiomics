@@ -53,6 +53,8 @@
 //! - [`extract_files`] reads, aligns and optionally resamples a NIfTI or NRRD image and
 //!   mask pair first.
 //! - [`ArrayExtraction`] and [`FileExtraction`] build the same calls with named options.
+//! - [`extract_batch`] runs ROI cases with bounded concurrency and returns one result
+//!   per case, in the original order.
 //! - [`extract_lesions`] and [`extract_lesions_files`] evaluate each connected lesion
 //!   separately. [`label_lesions`] returns the numbered mask.
 //! - [`Output`] selects the delivery: [`Output::Roi`] scalars, [`Output::Maps`] retained
@@ -191,7 +193,7 @@ pub use crate::contracts::types::{MapDtype, VoxelSink};
 pub use crate::error::{Error, Result};
 pub use crate::imaging::io::HostArray;
 pub use crate::imaging::lesions::{LesionOptions, label_lesions};
-pub use crate::workflows::builder::{ArrayExtraction, FileExtraction};
+pub use crate::workflows::builder::{ArrayExtraction, BatchCase, FileExtraction, extract_batch};
 pub use crate::workflows::engine::{FeatureValue, Output, SinkFactory};
 pub use crate::workflows::exporting::{ExportFilesOptions, ExportOptions, export, export_files};
 pub use crate::workflows::extraction::{extract, extract_files};

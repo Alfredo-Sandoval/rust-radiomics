@@ -108,7 +108,7 @@ fn extend_mode(mode: &str) -> PyResult<ExtendMode> {
 }
 
 fn spline_order(order: i64) -> PyResult<usize> {
-    usize::try_from(order).map_err(|_| invalid(format!("order must be 0 or 1, got {order}")))
+    usize::try_from(order).map_err(|_| invalid(format!("order must be 0, 1 or 3, got {order}")))
 }
 
 fn float64_array<'py>(
@@ -121,9 +121,10 @@ fn float64_array<'py>(
     readonly::<f64>(array)
 }
 
-/// `scipy.ndimage.map_coordinates` for spline orders 0 and 1; `dtype` is the output type.
+/// `scipy.ndimage.map_coordinates` for spline orders 0, 1 and 3; `dtype` is the output type.
 #[pyfunction]
-#[pyo3(signature = (input, coordinates, dtype, order, mode, cval))]
+#[pyo3(signature = (input, coordinates, dtype, order, mode, cval, prefilter))]
+#[allow(clippy::too_many_arguments)]
 fn ndimage_map_coordinates<'py>(
     py: Python<'py>,
     input: &Bound<'py, PyAny>,
@@ -132,6 +133,7 @@ fn ndimage_map_coordinates<'py>(
     order: i64,
     mode: &str,
     cval: f64,
+    prefilter: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let order = spline_order(order)?;
     let mode = extend_mode(mode)?;
@@ -142,17 +144,17 @@ fn ndimage_map_coordinates<'py>(
     with_view!(source, view => with_output!(output, Element => {
         let result = py
             .detach(|| {
-                interpolation::map_coordinates::<_, Element>(view, coordinates, order, mode, cval)
+                interpolation::map_coordinates_with_prefilter::<_, Element>(view, coordinates, order, mode, cval, prefilter)
             })
             .map_err(map_error)?;
         Ok(PyArray::from_owned_array(py, result).into_any())
     }))
 }
 
-/// `scipy.ndimage.affine_transform` for spline orders 0 and 1; `offset` holds one value per
+/// `scipy.ndimage.affine_transform` for spline orders 0, 1 and 3; `offset` holds one value per
 /// input axis and `dtype` is the output type.
 #[pyfunction]
-#[pyo3(signature = (input, matrix, offset, output_shape, dtype, order, mode, cval))]
+#[pyo3(signature = (input, matrix, offset, output_shape, dtype, order, mode, cval, prefilter))]
 #[allow(clippy::too_many_arguments)]
 fn ndimage_affine_transform<'py>(
     py: Python<'py>,
@@ -164,6 +166,7 @@ fn ndimage_affine_transform<'py>(
     order: i64,
     mode: &str,
     cval: f64,
+    prefilter: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let order = spline_order(order)?;
     let mode = extend_mode(mode)?;
@@ -184,7 +187,7 @@ fn ndimage_affine_transform<'py>(
     with_view!(source, view => with_output!(output, Element => {
         let result = py
             .detach(|| {
-                interpolation::affine_transform::<_, Element>(
+                interpolation::affine_transform_with_prefilter::<_, Element>(
                     view,
                     matrix,
                     offset,
@@ -192,6 +195,7 @@ fn ndimage_affine_transform<'py>(
                     order,
                     mode,
                     cval,
+                    prefilter,
                 )
             })
             .map_err(map_error)?;

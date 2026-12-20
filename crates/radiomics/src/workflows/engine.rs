@@ -194,56 +194,11 @@ impl Output<'_> {
         let Self::Maps { dtype, max_bytes } = self else {
             return Ok(());
         };
-        let limit = max_bytes.unwrap_or_else(retained_budget);
+        let limit = max_bytes.unwrap_or_else(crate::numerics::runtime::retained_budget);
         match dtype {
             MapDtype::Float32 => require_retained_capacity::<f32>(voxels, features, limit),
             MapDtype::Float64 => require_retained_capacity::<f64>(voxels, features, limit),
         }
-    }
-}
-
-fn retained_budget() -> usize {
-    static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *BYTES.get_or_init(|| {
-        #[cfg(target_os = "linux")]
-        let ram = std::fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
-            s.lines()
-                .find(|s| s.starts_with("MemTotal:"))?
-                .split_whitespace()
-                .nth(1)?
-                .parse::<usize>()
-                .ok()?
-                .checked_mul(1024)
-        });
-        #[cfg(target_os = "macos")]
-        let ram = macos_physical_memory_bytes();
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        let ram: Option<usize> = None;
-        ram.map_or(usize::MAX, |n| n / 4)
-    })
-}
-
-// Query in-process because a spawned child can keep an export directory lock alive.
-#[cfg(target_os = "macos")]
-fn macos_physical_memory_bytes() -> Option<usize> {
-    let mut bytes = 0_u64;
-    let mut len = size_of::<u64>();
-    // SAFETY: hw.memsize returns a uint64_t. The name is NUL-terminated, bytes
-    // and len are writable for the call, and a null newp requests a read only.
-    #[allow(unsafe_code)]
-    let status = unsafe {
-        libc::sysctlbyname(
-            c"hw.memsize".as_ptr(),
-            (&raw mut bytes).cast(),
-            &raw mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if status == 0 && len == size_of::<u64>() {
-        usize::try_from(bytes).ok()
-    } else {
-        None
     }
 }
 
@@ -589,7 +544,7 @@ fn run_prepared_at(
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_default_map_limit_is_one_quarter_of_physical_memory() {
-    let ram = macos_physical_memory_bytes().expect("read hw.memsize");
+    let ram = crate::numerics::runtime::macos_physical_memory_bytes().expect("read hw.memsize");
     let voxels = ram / 4 / size_of::<f64>();
     assert!(voxels > 0);
     let output = Output::Maps {

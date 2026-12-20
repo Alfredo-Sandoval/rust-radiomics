@@ -232,9 +232,9 @@ from paths in environment variables. Neither is stored in this repository.
 - Used in: `crates/radiomics/src/ndimage/` and the Python wrappers in
   `crates/radiomics-py/python/rustradiomics/ndimage/`, ported from SciPy 1.18.1
   (revision e4e854eaa8f18d807cd3496028e257e36caa93cc) `scipy/ndimage`: `src/ni_interpolation.c`,
-  `src/ni_morphology.c`, `src/ni_filters.c`, `src/ni_support.c`, `src/ni_measure.c`,
+  `src/ni_splines.c`, `src/ni_morphology.c`, `src/ni_filters.c`, `src/ni_support.c`, `src/ni_measure.c`,
   `src/_ni_label.pyx` and the Python modules that call them.
-- Adapted: boundary extension, interpolation weights and their accumulation order, the
+- Adapted: boundary extension, cubic spline prefiltering, interpolation weights and their accumulation order, the
   Euclidean feature transform, one-dimensional correlation, label numbering and binary
   morphology, so that results equal SciPy's.
 - Source: [SciPy](https://github.com/scipy/scipy). SciPy is BSD-3-Clause; `scipy/ndimage`

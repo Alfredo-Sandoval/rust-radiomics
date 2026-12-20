@@ -53,7 +53,7 @@ Needs Python 3.13, 3.14 or 3.15. PyPI has wheels for Apple silicon Macs. On othe
 systems pip builds from source, which needs a Rust toolchain.
 
 The [unreleased APIs](https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/docs/release-notes.md#unreleased) in this checkout include
-connected lesions, `ndimage`, grouped settings and direct YAML input. To try them,
+batch extraction, connected lesions, `ndimage`, feature metadata and direct YAML input. To try them,
 run `python -m pip install ./crates/radiomics-py` from the repository root.
 
 ## Python API
@@ -104,6 +104,28 @@ saved.report                            # path to features.json
 saved.maps["original_firstorder_Mean"]  # path to a float32 NIfTI
 saved.metadata["settings"]              # effective settings
 ```
+
+### Batch extraction
+
+For a dataset, pass a mapping of case IDs to image and mask pairs. Results keep
+the same IDs and input order. Each worker processes one case at a time.
+
+```python
+import rustradiomics as rr
+
+cases = {
+    "a": ("a.nii.gz", "a-mask.nii.gz"),
+    "b": ("b.nii.gz", "b-mask.nii.gz"),
+}
+results = rr.extract_batch(cases, max_workers=2)
+means = {key: result.features["original_firstorder_Mean"] for key, result in results.items()}
+```
+
+The default is one case at a time. Use `on_error="collect"` to keep successful
+results and report individual failures. See [batch extraction](https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/docs/guide/python-api.md#batch-extraction)
+for arrays, generators and memory use.
+
+### Operations
 
 | Operation | Arrays | NIfTI/NRRD files | Result |
 | --- | --- | --- | --- |
@@ -180,6 +202,9 @@ Use `list_features("firstorder", "glcm")` to select whole families, or
 Pass its result as `Settings(features=...)`. Selecting a family does not change
 binning or numerical conventions.
 
+Use `feature_info("glcm_Contrast")` to look up its description, units and IBSI
+identifier (`ACUI`). `feature_catalog("glcm")` returns the whole family keyed by name.
+
 `rustradiomics.FEATURES` lists all 200 names, including all 116 non-deprecated
 PyRadiomics features. Without a `features` selection, extraction returns the 93
 PyRadiomics intensity and texture features; request shape and the other families
@@ -213,7 +238,8 @@ their IBSI identifiers.
 `rustradiomics.ndimage` provides 12 standalone operations for interpolation,
 Gaussian smoothing, morphology, connected components and Euclidean distance.
 These follow a [subset of the SciPy 1.18 API](https://github.com/Alfredo-Sandoval/rust-radiomics/blob/main/docs/guide/python-api.md#image-operations)
-and run without SciPy installed. Interpolation requires an explicit `order`.
+and run without SciPy installed. Interpolation defaults to cubic (`order=3`).
+Use `order=0` to preserve integer labels or `order=1` for linear interpolation.
 
 ```python
 import numpy as np

@@ -21,8 +21,8 @@ def extract(
     spacing: tuple[float, ...] | None = None,
     mode: Literal["roi"] = "roi",
     map_dtype: MapDtype = "float64",
-    sink: VoxelSink | None = None,
-    sink_factory: VoxelSinkFactory | None = None,
+    sink: None = None,
+    sink_factory: None = None,
 ) -> Result[float]: ...
 @overload
 def extract(
@@ -35,7 +35,20 @@ def extract(
     mode: Literal["voxel"],
     map_dtype: Literal["float64"] = "float64",
     sink: VoxelSink | None = None,
-    sink_factory: VoxelSinkFactory | None = None,
+    sink_factory: None = None,
+) -> Result[FloatArray]: ...
+@overload
+def extract(
+    image: HostArray,
+    mask: HostArray,
+    *,
+    settings: Settings | None = None,
+    transforms: TransformSettings | None = None,
+    spacing: tuple[float, ...] | None = None,
+    mode: Literal["voxel"],
+    map_dtype: Literal["float64"] = "float64",
+    sink: None = None,
+    sink_factory: VoxelSinkFactory,
 ) -> Result[FloatArray]: ...
 @overload
 def extract(
@@ -48,7 +61,20 @@ def extract(
     mode: Literal["voxel"],
     map_dtype: Literal["float32"],
     sink: VoxelSink | None = None,
-    sink_factory: VoxelSinkFactory | None = None,
+    sink_factory: None = None,
+) -> Result[NDArray[np.float32]]: ...
+@overload
+def extract(
+    image: HostArray,
+    mask: HostArray,
+    *,
+    settings: Settings | None = None,
+    transforms: TransformSettings | None = None,
+    spacing: tuple[float, ...] | None = None,
+    mode: Literal["voxel"],
+    map_dtype: Literal["float32"],
+    sink: None = None,
+    sink_factory: VoxelSinkFactory,
 ) -> Result[NDArray[np.float32]]: ...
 @overload
 def extract(
@@ -60,8 +86,8 @@ def extract(
     spacing: tuple[float, ...] | None = None,
     mode: Literal["roi", "voxel"],
     map_dtype: MapDtype = "float64",
-    sink: VoxelSink | None = None,
-    sink_factory: VoxelSinkFactory | None = None,
+    sink: None = None,
+    sink_factory: None = None,
 ) -> Result: ...
 @overload
 def extract_files(
@@ -74,8 +100,8 @@ def extract_files(
     transforms: TransformSettings | None = None,
     mode: Literal["roi"] = "roi",
     map_dtype: MapDtype = "float64",
-    sink: VoxelSink | None = None,
-    sink_factory: VoxelSinkFactory | None = None,
+    sink: None = None,
+    sink_factory: None = None,
 ) -> Result[float]: ...
 @overload
 def extract_files(
@@ -89,7 +115,21 @@ def extract_files(
     mode: Literal["voxel"],
     map_dtype: Literal["float64"] = "float64",
     sink: VoxelSink | None = None,
-    sink_factory: VoxelSinkFactory | None = None,
+    sink_factory: None = None,
+) -> Result[FloatArray]: ...
+@overload
+def extract_files(
+    image_path: str | os.PathLike[str],
+    mask_path: str | os.PathLike[str],
+    *,
+    params: FileParameters | None = None,
+    settings: Settings | None = None,
+    image_settings: ImageSettings | None = None,
+    transforms: TransformSettings | None = None,
+    mode: Literal["voxel"],
+    map_dtype: Literal["float64"] = "float64",
+    sink: None = None,
+    sink_factory: VoxelSinkFactory,
 ) -> Result[FloatArray]: ...
 @overload
 def extract_files(
@@ -103,7 +143,21 @@ def extract_files(
     mode: Literal["voxel"],
     map_dtype: Literal["float32"],
     sink: VoxelSink | None = None,
-    sink_factory: VoxelSinkFactory | None = None,
+    sink_factory: None = None,
+) -> Result[NDArray[np.float32]]: ...
+@overload
+def extract_files(
+    image_path: str | os.PathLike[str],
+    mask_path: str | os.PathLike[str],
+    *,
+    params: FileParameters | None = None,
+    settings: Settings | None = None,
+    image_settings: ImageSettings | None = None,
+    transforms: TransformSettings | None = None,
+    mode: Literal["voxel"],
+    map_dtype: Literal["float32"],
+    sink: None = None,
+    sink_factory: VoxelSinkFactory,
 ) -> Result[NDArray[np.float32]]: ...
 @overload
 def extract_files(
@@ -116,8 +170,8 @@ def extract_files(
     transforms: TransformSettings | None = None,
     mode: Literal["roi", "voxel"],
     map_dtype: MapDtype = "float64",
-    sink: VoxelSink | None = None,
-    sink_factory: VoxelSinkFactory | None = None,
+    sink: None = None,
+    sink_factory: None = None,
 ) -> Result: ...
 def label_lesions(
     mask: HostArray,

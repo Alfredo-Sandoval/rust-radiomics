@@ -17,6 +17,7 @@ from rustradiomics.config.spatial import ImageSettings
 from rustradiomics.config.transforms import TransformSettings
 
 def default_features() -> list[str]: ...
+def feature_catalog() -> list[tuple[str, str, bool, str | None, str | None, str | None]]: ...
 def list_features(families: Sequence[str], mode: str, ndim: int | None = None) -> list[str]: ...
 def validate_settings(obj: Settings, ndim: int) -> None: ...
 def validate_block(class_name: str, obj: object) -> None: ...
@@ -139,6 +140,7 @@ def ndimage_map_coordinates(
     order: int,
     mode: str,
     cval: float,
+    prefilter: bool,
 ) -> HostArray: ...
 def ndimage_affine_transform(
     input: HostArray,
@@ -149,6 +151,7 @@ def ndimage_affine_transform(
     order: int,
     mode: str,
     cval: float,
+    prefilter: bool,
 ) -> HostArray: ...
 
 # ndimage: distance and filters

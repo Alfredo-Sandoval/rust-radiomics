@@ -38,6 +38,25 @@ Settings(features=list_features("firstorder", "glcm"))
 explicit `force2d_axis`. Selecting a family does not change binning or numerical
 conventions; those are `Settings` fields (see [Parameters](parameters.md#settings)).
 
+## Look up a feature in Python
+
+```python
+from rustradiomics import feature_catalog, feature_info
+
+contrast = feature_info("glcm_Contrast")
+print(contrast.description)  # Mean squared gray-level difference between paired voxels.
+print(contrast.ibsi_id)      # ACUI
+
+textures = feature_catalog("glcm", "glrlm", mode="voxel", ndim=3)
+defaults = [key for key, spec in textures.items() if spec.default]
+```
+
+Use the selectable name without an image prefix. Unknown names raise
+`InvalidInputError`. Each frozen `FeatureSpec` exposes `key`, `family`, `name`,
+`default`, `description`, `ibsi_id`, `ibsi_title` and `units`. The last three fields
+are `None` when absent from the Rust catalog. `feature_catalog()` returns a new
+dict in the same order as `list_features()`.
+
 ## Status
 
 All 200 features are implemented in ROI mode, and the 147 voxel-capable features are

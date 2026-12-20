@@ -50,7 +50,10 @@ def grid(result: r.Result, key: str) -> VoxelArray:
 
 def test_public_namespace() -> None:
     assert r.__all__ == [
+        "BatchCase",
+        "BatchFailure",
         "FEATURES",
+        "FeatureSpec",
         "IbsiInterpolation",
         "ImageSettings",
         "ImageType",
@@ -66,9 +69,12 @@ def test_public_namespace() -> None:
         "export",
         "export_files",
         "extract",
+        "extract_batch",
         "extract_files",
         "extract_lesions",
         "extract_lesions_files",
+        "feature_catalog",
+        "feature_info",
         "label_lesions",
         "list_features",
         "ndimage",
@@ -317,11 +323,12 @@ def test_invalid_request_precedes_file_io(
     message: str,
 ) -> None:
     with pytest.raises(InvalidInputError) as exc:
-        r.extract_files(
+        # Exercise deliberately invalid runtime combinations rejected by the stubs.
+        cast("Callable[..., object]", r.extract_files)(
             tmp_path / "absent.nii",
             tmp_path / "absent-mask.nii",
-            mode=cast("Literal['roi']", mode),
-            map_dtype=cast("MapDtype", map_dtype),
+            mode=mode,
+            map_dtype=map_dtype,
             sink=sink,
         )
     assert str(exc.value) == message

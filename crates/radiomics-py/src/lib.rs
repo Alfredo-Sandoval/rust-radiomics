@@ -35,6 +35,32 @@ fn default_features(py: Python<'_>) -> Vec<String> {
     py.detach(radiomics::default_features)
 }
 
+type CatalogRow = (
+    &'static str,
+    &'static str,
+    bool,
+    Option<&'static str>,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+#[pyfunction]
+fn feature_catalog() -> Vec<CatalogRow> {
+    radiomics::features()
+        .iter()
+        .map(|spec| {
+            (
+                spec.family.as_str(),
+                spec.name,
+                spec.default,
+                spec.ibsi_id,
+                spec.ibsi_title,
+                spec.units,
+            )
+        })
+        .collect()
+}
+
 #[pyfunction]
 #[pyo3(signature=(families, mode, ndim=None))]
 fn list_features(
@@ -70,6 +96,7 @@ fn list_features(
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(list_features, m)?)?;
     m.add_function(wrap_pyfunction!(default_features, m)?)?;
+    m.add_function(wrap_pyfunction!(feature_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(crate::config::validate_settings, m)?)?;
     m.add_function(wrap_pyfunction!(crate::config::validate_block, m)?)?;
     m.add_function(wrap_pyfunction!(crate::parameters::image_ndim, m)?)?;

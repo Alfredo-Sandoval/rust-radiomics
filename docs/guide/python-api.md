@@ -10,6 +10,7 @@ to compute ROI features for each connected lesion of a mask label.
 | Voxel maps in memory | `extract(image, mask, mode="voxel")` | `extract_files(image_path, mask_path, mode="voxel")` | `Result[NDArray[np.float64]]` |
 | Voxel maps on disk | `export(image, mask, output_dir)` | `export_files(image_path, mask_path, output_dir)` | `MapExport(report, maps, metadata)` |
 | ROI features per connected lesion | `extract_lesions(image, mask)` | `extract_lesions_files(image_path, mask_path)` | `tuple[Lesion, ...]` |
+| ROI features across cases | `extract_batch(cases)` | `extract_batch(cases)` | Ordered tuple or dict, one result per case |
 
 All options are keyword-only.
 
@@ -22,17 +23,20 @@ All options are keyword-only.
   Combining `params` with `settings`, `image_settings` or `transforms` raises `InvalidInputError`.
 - Array `export` accepts `allow_synthetic_geometry=` to acknowledge its synthetic grid.
 - Exports accept `overwrite=`, `scratch_dir=` and `max_scratch_mib=`.
-- Extraction accepts `mode=` (`"roi"` or `"voxel"`), `map_dtype=` (`"float64"` or
-  `"float32"`), `sink=` and `sink_factory=`.
+- `extract` and `extract_files` accept `mode=` (`"roi"` or `"voxel"`) and `map_dtype=`
+  (`"float64"` or `"float32"`). In voxel mode, optionally pass one of `sink` and
+  `sink_factory`. The type hints enforce the same restrictions as the runtime.
 
 ## Signatures
 
-```python
+```text
 def extract(image, mask, *, settings=None, transforms=None, spacing=None,
             mode="roi", map_dtype="float64", sink=None, sink_factory=None) -> Result
 def extract_files(image_path, mask_path, *, params=None, settings=None, image_settings=None,
                   transforms=None, mode="roi", map_dtype="float64",
                   sink=None, sink_factory=None) -> Result
+def extract_batch(cases, *, settings=None, transforms=None, spacing=None,
+                  image_settings=None, params=None, max_workers=1, on_error="raise")
 def export(image, mask, output_dir, *, settings=None, transforms=None, spacing=None,
            allow_synthetic_geometry=False, overwrite=False, scratch_dir=None,
            max_scratch_mib=None) -> MapExport
@@ -46,6 +50,8 @@ def extract_lesions_files(image_path, mask_path, *, params=None, settings=None,
                           max_lesions=None) -> tuple[Lesion, ...]
 def label_lesions(mask, *, label=1, min_voxels=1, max_lesions=None) -> NDArray[np.int32]
 def list_features(*families, mode="roi", ndim=None) -> tuple[str, ...]
+def feature_info(key) -> FeatureSpec
+def feature_catalog(*families, mode="roi", ndim=None) -> dict[str, FeatureSpec]
 ```
 
 `image` and `mask` are NumPy arrays of any integer, boolean or floating dtype, with 2 or 3
@@ -77,6 +83,47 @@ The file reader infers the rank and applies the file's feature, spatial and tran
 settings. The default conventions remain IBSI. To select the PyRadiomics preset
 programmatically, use `Settings.pyradiomics_conventions(features=("glcm_Contrast",))`.
 Both presets support [grouped updates](parameters.md#grouped-settings) with `with_groups`.
+
+## Batch extraction
+
+`extract_batch` computes ROI scalars for independent cases. A mapping with
+nonempty string IDs returns a dict keyed by the same IDs. A list, tuple or generator
+returns a tuple. Both preserve input order, including repeated image and mask pairs.
+
+```python
+from pathlib import Path
+import rustradiomics as rr
+
+data = Path("crates/radiomics/tests/data/w8")
+cases = {
+    "volume": (data / "synth3d_image.nii.gz", data / "synth3d_mask.nii.gz"),
+    "slice": (data / "synth2d_image.nrrd", data / "synth2d_mask.nrrd"),
+}
+settings = rr.Settings(features=("firstorder_Mean", "glcm_Contrast"))
+results = rr.extract_batch(cases, settings=settings, max_workers=2, on_error="collect")
+for case_id, item in results.items():
+    if isinstance(item, rr.BatchFailure):
+        print(case_id, item.error_type, item.message)
+    else:
+        print(case_id, item.features["original_firstorder_Mean"])
+```
+
+- Use two paths or two NumPy arrays per case. For arrays, a third item
+  `(image, mask, spacing)` overrides the shared `spacing=` in array axis order.
+  Omitted spacing follows `extract` and warns before assuming 1 mm.
+- File inputs read their own geometry. Use `params=` or `image_settings=` only with
+  file cases. A YAML path is loaded once and parsed separately for each image rank.
+  For mixed path and array inputs, give each array pair its own spacing.
+- `max_workers` limits concurrent cases and generator read-ahead. It defaults to 1.
+  Each active case needs its own working memory. Rayon threads inside each
+  extraction share a pool configured by `RAYON_NUM_THREADS`.
+- `on_error="raise"` propagates the first failed case in input order with a note giving
+  its zero-based index and optional ID. Running workers finish before the call returns.
+  `on_error="collect"` stores a `BatchFailure(index, case_id, error_type, message)`
+  in that case's position and continues. Invalid batch options, unreadable shared
+  YAML and memory exhaustion still raise.
+
+For voxel maps, use `extract`, `extract_files` or an exporter for each case.
 
 ## Results
 
@@ -118,7 +165,8 @@ voxel_names = list_features(mode="voxel", ndim=3)
 
 `list_features` returns catalog names in catalog order, filtered by family, mode and
 optional input rank. It does not change the 93-feature default. Unknown family names raise
-`InvalidInputError`. See [Features](features.md) for the catalog.
+`InvalidInputError`. Use `feature_catalog` with the same filters for metadata, or
+`feature_info("glcm_Contrast")` for one definition. See [Features](features.md) for examples.
 
 ## Derived images
 
@@ -186,16 +234,19 @@ distances = ndi.distance_transform_edt(mask, sampling=(2.0, 1.0))
 
 | Functions | Supported options and limits |
 | --- | --- |
-| `map_coordinates`, `affine_transform` | Explicit `order=0` for nearest neighbor or `order=1` for linear interpolation. Modes are `constant` and `nearest`. `output` accepts an integer, float32 or float64 dtype. `prefilter` has no effect at these orders. |
+| `map_coordinates`, `affine_transform` | Nearest neighbor (`order=0`), linear (`order=1`) or cubic B-spline (`order=3`, default). Modes are `constant` and `nearest`. `output` accepts an integer, float32 or float64 dtype. |
 | `gaussian_filter1d` | Smoothing with `order=0`, all boundary modes, optional radius and output dtype or array |
 | `generate_binary_structure` | Connectivity 1 joins face neighbors. Connectivity equal to the rank includes corners. |
 | `binary_erosion`, `binary_dilation`, `binary_opening`, `binary_fill_holes`, `binary_propagation` | Default or generated connectivity structures, origin 0 and a newly allocated boolean array |
 | `label`, `find_objects` | `label` returns an int32 array and count. `find_objects` returns bounding slices or `None` for a missing label. |
 | `distance_transform_edt` | Finite scalar or per-axis sampling, float64 distances and optional int32 nearest-background indices |
 
-Omitting `order` on either interpolation function raises `InvalidInputError`.
-SciPy's cubic default is unsupported. Interpolating integer images preserves their
-dtype by default. Pass `output=np.float32` or `output=np.float64` to keep fractions.
+Cubic interpolation computes float64 spline coefficients first. With `mode="nearest"`
+the prefilter extends each edge by 12 samples. The coefficient grid is limited to
+one quarter of physical RAM where available. Use `prefilter=False` to sample existing
+coefficients. Orders 0 and 1 ignore `prefilter`. Other orders raise `InvalidInputError`.
+Integer images keep their dtype by default. Pass `output=np.float32` or
+`output=np.float64` to keep fractions. Use `order=0` for discrete mask labels.
 
 `ndi.label` treats all nonzero values as foreground and numbers components in scan
 order, using face connectivity by default. `label_lesions` selects one mask label,

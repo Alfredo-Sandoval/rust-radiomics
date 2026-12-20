@@ -23,6 +23,7 @@ result.features["original_glcm_Contrast"]
 
 - [Getting started](guide/getting-started.md) covers installation and a first extraction.
 - [Python API](guide/python-api.md) covers extraction, connected lesions, export and streaming.
+- [Batch extraction](guide/python-api.md#batch-extraction) covers case IDs, parallelism and per-case errors.
 - [Image operations](guide/python-api.md#image-operations) lists the supported `ndimage` functions.
 - [Rust API](guide/rust-api.md) covers functions and builders in the `radiomics` crate.
 - [Parameters](guide/parameters.md) covers YAML files, grouped settings, spatial options and the 16 image types.

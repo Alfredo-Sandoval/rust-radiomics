@@ -26,8 +26,7 @@ class Interpolation(Protocol):
         input: ArrayLike,
         coordinates: ArrayLike,
         output: DTypeLike | None = None,
-        *,
-        order: int,
+        order: int = 3,
         mode: str = "constant",
         cval: float = 0.0,
         prefilter: bool = True,
@@ -39,8 +38,7 @@ class Interpolation(Protocol):
         offset: ArrayLike = 0.0,
         output_shape: Sequence[int] | None = None,
         output: DTypeLike | None = None,
-        *,
-        order: int,
+        order: int = 3,
         mode: str = "constant",
         cval: float = 0.0,
         prefilter: bool = True,
@@ -149,7 +147,7 @@ def _compare_outputs(
 
 @pytest.mark.parametrize("dtype", INPUT_DTYPES)
 @pytest.mark.parametrize("shape", [(13,), (1,), (2,), (9, 11), (1, 5), (5, 6, 7), (2, 1, 4)])
-@pytest.mark.parametrize("order", [0, 1])
+@pytest.mark.parametrize("order", [0, 1, 3])
 @pytest.mark.parametrize("mode", MODES)
 def test_map_coordinates_matches_scipy(
     dtype: DTypeLike, shape: tuple[int, ...], order: int, mode: str
@@ -211,7 +209,7 @@ AFFINE_CASES = [
 
 @pytest.mark.parametrize("dtype", [np.uint8, np.int16, np.uint16, np.int32, np.float32, np.float64])
 @pytest.mark.parametrize(("shape", "output_shape", "form"), AFFINE_CASES)
-@pytest.mark.parametrize("order", [0, 1])
+@pytest.mark.parametrize("order", [0, 1, 3])
 @pytest.mark.parametrize("mode", MODES)
 def test_affine_transform_matches_scipy(
     dtype: DTypeLike,
@@ -292,10 +290,9 @@ def test_unsupported_arguments_raise_instead_of_approximating() -> None:
     image = np.zeros((4, 5))
     coordinates = np.zeros((2, 3))
     for fn, arg in ((rust.map_coordinates, coordinates), (rust.affine_transform, np.eye(2))):
-        with pytest.raises(InvalidInputError, match="order is required.*order=0.*order=1"):
-            cast("Callable[..., object]", fn)(image, arg)
-        with pytest.raises(InvalidInputError, match="order"):
-            fn(image, arg, order=3)
+        for order in (-1, 2, 4, 5):
+            with pytest.raises(InvalidInputError, match="order"):
+                fn(image, arg, order=order)
     with pytest.raises(InvalidInputError, match="mode"):
         rust.map_coordinates(image, coordinates, order=1, mode="reflect")
     with pytest.raises(InvalidInputError, match="output arrays"):
@@ -325,3 +322,28 @@ def test_unallocatable_output_shape_raises_memory_error() -> None:
     # 2**61 float64 values exceed the address space, so nothing is allocated.
     with pytest.raises(MemoryError):
         rust.affine_transform(np.zeros((2, 2)), np.eye(2), output_shape=(2**40, 2**21), order=1)
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("prefilter", [True, False])
+@pytest.mark.parametrize("shape", [(1,), (2,), (7,), (4, 5), (7, 4, 5)])
+def test_cubic_default_matches_scipy(
+    shape: tuple[int, ...], mode: str, prefilter: bool
+) -> None:
+    rng = np.random.default_rng(42)
+    image = rng.normal(size=shape)[::-1]
+    coords = _coordinates(shape, (100,), rng, nan=False)
+    _assert_identical(
+        rust.map_coordinates(image, coords, mode=mode, prefilter=prefilter),
+        scipy.map_coordinates(image, coords, mode=mode, prefilter=prefilter),
+    )
+    for matrix in [np.eye(len(shape)), np.ones(len(shape))]:
+        _assert_identical(
+            rust.affine_transform(image, matrix, 0.125, mode=mode, prefilter=prefilter),
+            scipy.affine_transform(image, matrix, 0.125, mode=mode, prefilter=prefilter),
+        )
+
+
+def test_cubic_padding_overflow_is_refused() -> None:
+    with pytest.raises(MemoryError, match="coefficient grid"):
+        rust.map_coordinates(np.ones((1,) * 15), np.zeros((15, 1)), mode="nearest")
