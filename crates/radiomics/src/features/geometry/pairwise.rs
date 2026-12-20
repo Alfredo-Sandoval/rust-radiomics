@@ -219,8 +219,7 @@ fn exact_inverse_distance_sums(
                 .collect::<Vec<_>>()
         };
         let rows = match checkpoint.as_deref() {
-            Some(dir) => saved_rows(dir, start, end, compute)
-                .map_err(|e| Error::Io(format!("Could not save or read pairwise progress: {e}")))?,
+            Some(dir) => saved_rows(dir, start, end, compute),
             None => compute(),
         };
         for row in rows {
@@ -233,30 +232,34 @@ fn exact_inverse_distance_sums(
 }
 
 // The worker scopes this directory to one segment of one verified input snapshot.
-// Persist raw float bits, including any non-finite intermediate value.
+// Persist raw float bits, including any non-finite intermediate value. Saved progress only
+// saves time: a block that cannot be read back (torn by a crash) is recomputed, and one that
+// cannot be written (full disk, a scanner holding the file) is simply not saved.
 fn saved_rows(
     dir: &Path,
     start: usize,
     end: usize,
     compute: impl FnOnce() -> Vec<[f64; 3]>,
-) -> std::io::Result<Vec<[f64; 3]>> {
+) -> Vec<[f64; 3]> {
     let file = dir.with_extension(format!("{start}-{end}.json"));
-    if file.try_exists()? {
-        let bits: Vec<[u64; 3]> = serde_json::from_slice(&std::fs::read(file)?)?;
-        if bits.len() != end - start {
-            return Err(std::io::Error::other("incomplete pairwise checkpoint"));
-        }
-        return Ok(bits
+    let saved = std::fs::read(&file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<[u64; 3]>>(&bytes).ok())
+        .filter(|bits| bits.len() == end - start);
+    if let Some(bits) = saved {
+        return bits
             .into_iter()
             .map(|row| row.map(f64::from_bits))
-            .collect());
+            .collect();
     }
     let rows = compute();
     let bits: Vec<_> = rows.iter().map(|row| row.map(f64::to_bits)).collect();
     let staged = file.with_extension("partial");
-    std::fs::write(&staged, serde_json::to_vec(&bits)?)?;
-    std::fs::rename(staged, file)?;
-    Ok(rows)
+    let _unsaved = serde_json::to_vec(&bits)
+        .map_err(std::io::Error::from)
+        .and_then(|bytes| std::fs::write(&staged, bytes))
+        .and_then(|()| std::fs::rename(&staged, &file));
+    rows
 }
 
 /// Smallest 5-smooth integer at least `n`.
@@ -483,6 +486,9 @@ impl Grid {
 const BYTES_PER_POINT: usize = 3 * size_of::<Complex<f64>>();
 /// Direct pairs equivalent to one padded FFT point (calibrated by measurement).
 const FFT_COST_PER_POINT: u128 = 100;
+/// ROIs this small (about 5.5e11 pairs at most) were always evaluated directly when the FFT
+/// did not fit; free memory must not turn them into refusals.
+const DIRECT_VOXELS: usize = 1 << 20;
 
 /// Limit direct work to the cost of the largest FFT that fits. A sparse mask with
 /// a huge bounding box must never silently fall back to trillions of direct pairs.
@@ -494,6 +500,8 @@ fn use_fft(padded: [usize; 3], count: usize, budget: usize) -> Result<bool> {
         Ok(false)
     } else if points <= capacity {
         Ok(true)
+    } else if count <= DIRECT_VOXELS {
+        Ok(false)
     } else {
         Err(Error::Memory(format!(
             "Spatial autocorrelation needs {} MiB for the padded FFT grid, above the {} MiB \
@@ -535,7 +543,8 @@ mod tests {
     use crate::Error;
     use crate::features::geometry::mesh::Coordinates;
     use crate::features::geometry::pairwise::{
-        BYTES_PER_POINT, Grid, exact_inverse_distance_sums, fft_inverse_distance_sums, use_fft,
+        BYTES_PER_POINT, DIRECT_VOXELS, Grid, exact_inverse_distance_sums,
+        fft_inverse_distance_sums, saved_rows, use_fft,
     };
     use ndarray::{ArrayD, IxDyn};
 
@@ -598,11 +607,32 @@ mod tests {
         let budget = 512 * BYTES_PER_POINT;
         assert!(use_fft([8; 3], 400, budget).unwrap());
         assert!(!use_fft([128; 3], 10, budget).unwrap());
-        for grid in [[8; 3], [usize::MAX; 3]] {
+        let large = DIRECT_VOXELS + 1;
+        for grid in [[256; 3], [usize::MAX; 3]] {
             assert!(matches!(
-                use_fft(grid, 400, budget - 1),
+                use_fft(grid, large, budget - 1),
                 Err(Error::Memory(_))
             ));
+            // Below the old admission size the direct kernel stays available, even with
+            // no FFT memory at all.
+            assert!(!use_fft(grid, 400, 0).unwrap());
+            assert!(!use_fft(grid, DIRECT_VOXELS, budget - 1).unwrap());
         }
+    }
+
+    #[test]
+    fn unreadable_saved_progress_is_recomputed_and_unwritable_progress_is_skipped() {
+        let dir = std::env::temp_dir().join(format!("rr-pairwise-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = dir.join("0123456789abcdef");
+        let rows = vec![[1.0, 2.0, 3.0], [4.0, f64::NAN, 6.0]];
+        std::fs::write(key.with_extension("0-2.json"), b"[[1,2").unwrap();
+        let again = saved_rows(&key, 0, 2, || rows.clone());
+        assert_eq!(again[0], rows[0]);
+        let reread = saved_rows(&key, 0, 2, || unreachable!("the block was saved"));
+        assert!(reread[1][1].is_nan() && reread[1][2] == 6.0);
+        let missing = dir.join("absent").join("0123456789abcdef");
+        assert_eq!(saved_rows(&missing, 0, 2, || rows.clone())[0], rows[0]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

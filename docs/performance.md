@@ -20,8 +20,10 @@ The default workspace budget is half of available memory on Windows and Linux, o
 quarter of physical RAM on macOS. If memory information is unavailable the budget is
 1.5 GiB. Set `RUSTRADIOMICS_FFT_MIB` to specify a workspace budget in MiB per extraction.
 
-If the grid is too large and a direct calculation would exceed the work budget, the
-engine reports a memory error. Set `RUSTRADIOMICS_ALLOW_LONG_PAIRWISE=1` to allow the
+If the grid is too large, regions of up to 1,048,576 voxels are evaluated directly. For
+larger regions whose direct calculation would exceed the work budget, the engine reports
+a memory error. Saved blocks that cannot be read back are recomputed, and blocks that
+cannot be written are not saved; neither stops the extraction. Set `RUSTRADIOMICS_ALLOW_LONG_PAIRWISE=1` to allow the
 direct calculation anyway. It can take hours. To retain completed blocks across an
 interruption, set `RUSTRADIOMICS_PAIRWISE_DIR` to a private, writable directory dedicated
 to one job. Reuse it with the same inputs and build to resume. Remove it when done.
