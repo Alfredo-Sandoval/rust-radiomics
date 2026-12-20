@@ -275,6 +275,7 @@ impl Publication {
         let mut attempts = 0;
         let root = loop {
             let candidate = directory.join(format!("{STAGING_PREFIX}{}", random_token()));
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {
@@ -390,7 +391,10 @@ impl Publication {
                     }
                 };
                 #[cfg(not(unix))]
-                let owned = target.symlink_metadata().ok().map(|_| true);
+                let owned = {
+                    let _ = staged; // file identity needs Unix inode numbers
+                    target.symlink_metadata().ok().map(|_| true)
+                };
                 match owned {
                     None => {
                         if let Some(backup) = backup {

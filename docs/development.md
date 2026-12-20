@@ -23,6 +23,45 @@ Every target except `env` and `clean` needs the environment from `make env`.
 `uv python install 3.13 3.14 3.15` once before the first build. Set `WHEEL_PYTHONS` to build
 for other versions.
 
+### Linux and Windows wheels
+
+The workspace, including its tests, passes Clippy with warnings denied for
+`x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`. Each
+platform needs a Rust 1.96 toolchain from rustup and uv; Windows also needs the Visual
+Studio C++ build tools.
+
+On Linux, the make targets work as on macOS:
+
+```bash
+uv python install 3.13 3.14 3.15
+make env && make test && make build
+```
+
+A wheel built on the host is tagged for the host's glibc, and pip refuses it on systems with
+an older one. Check the `manylinux_2_NN` tag in the wheel file name before publishing. To
+target an older glibc, build with
+`maturin build --release --zig --compatibility manylinux_2_28` after installing `ziglang` in
+the environment.
+
+On Windows there is no make. In PowerShell, from the repository root:
+
+```powershell
+uv python install 3.13 3.14 3.15
+uv sync --project crates/radiomics-py --locked --no-install-project
+$env:VIRTUAL_ENV = "$PWD\crates\radiomics-py\.venv"
+crates\radiomics-py\.venv\Scripts\maturin develop --release --uv -m crates\radiomics-py\Cargo.toml
+cargo test --locked --release
+cd crates\radiomics-py; .venv\Scripts\python -m pytest tests; cd ..\..
+$env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE\.cargo=/cargo"
+foreach ($v in "3.13", "3.14", "3.15") {
+  crates\radiomics-py\.venv\Scripts\maturin build --release -i (uv python find $v) `
+    -m crates\radiomics-py\Cargo.toml -o dist
+}
+```
+
+`[tool.maturin] rustc-args` passes `-Wl,-S` for the macOS linker. If the MSVC linker
+rejects it rather than warning, limit that argument to macOS.
+
 `make ibsi` reads its data locations from environment variables and stops with a message
 if one of the first four is unset. The IBSI 1 CT phantom and the IBSI 2 reference data are
 not distributed with the repository.

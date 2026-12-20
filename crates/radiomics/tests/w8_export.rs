@@ -351,6 +351,7 @@ fn export_rejects_shape_features_before_creating_anything() {
 }
 
 #[test]
+#[cfg(unix)] // makes the output directory read-only through Unix permission bits
 fn export_writer_failure_leaves_no_report_staging_or_partial_outputs() {
     use std::os::unix::fs::PermissionsExt;
     let (image, mask) = small_arrays();
