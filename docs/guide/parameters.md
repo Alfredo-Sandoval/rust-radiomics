@@ -211,6 +211,7 @@ matching parameter-file keys are `covarianceDivisor`, `ellipsoidArea`, `kurtosis
 select the alternative for all ten rows. Python accepts the same keyword arguments as
 `Settings`, with explicit values taking precedence over the preset. For example,
 `Settings.pyradiomics_conventions(kurtosis="excess")` keeps the other nine alternatives.
+[Limits](limits.md#differences-from-pyradiomics) lists what still differs from PyRadiomics.
 
 The gray-level count of normalized inverse difference and moment is the number of
 discretization bins, and histogram mode ties choose the bin closest to the mean and then

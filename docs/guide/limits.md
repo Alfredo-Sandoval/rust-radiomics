@@ -66,6 +66,23 @@ mlx-radiomics added after 1.1.0. These differences are deliberate.
   The Python binding emits the warning, and `allow_synthetic_geometry=True` acknowledges it.
   The Rust `export` does not warn.
 
+## Differences from PyRadiomics
+
+Defaults follow IBSI. With the PyRadiomics alternative of every
+[convention](parameters.md#conventions), on the LUNG1-001 GTV PyRadiomics' 107 default
+features (the 93 default intensity and texture features and 14 shape features) agree with
+PyRadiomics 3.1.0 (commit `6a761c4`) within a relative 1e-6, except four mesh shape
+features:
+
+- **Closed marching-cubes mesh.** `MeshVolume`, `SurfaceArea`, `Sphericity` and
+  `SurfaceVolumeRatio` come from a closed mesh. PyRadiomics leaves its mesh open at some
+  voxel configurations, so its values depend on how the voxels are oriented. At unit
+  spacing, two voxels that share only an edge give a `MeshVolume` of 0.333 mm³ in one
+  orientation and 0.167 mm³ in another; rustradiomics gives 0.333 mm³ in both. Of the 255
+  non-empty 2 × 2 × 2 configurations, 79 give a different `MeshVolume` or `SurfaceArea`
+  from PyRadiomics. On the LUNG1-001 GTV the four features differ by relative 1.6e-4 to
+  3.5e-4.
+
 ## Not a medical device
 
 This software is for research and education. It is not a medical device, and its outputs
