@@ -11,6 +11,21 @@ are in
 The main dataset is the NSCLC-Radiomics LUNG1-001 CT, a 512 x 512 x 134 grid with a tumor
 mask of 54,639 voxels.
 
+## Large regions
+
+Moran's I and Geary's C use the same inverse-distance weights in the direct and FFT
+implementations. The engine compares the pair count with the cost of the padded bounding
+box. The FFT needs three complex grids at peak, or 48 bytes per padded point, plus scratch.
+The default workspace budget is half of available memory on Windows and Linux, or a
+quarter of physical RAM on macOS. If memory information is unavailable the budget is
+1.5 GiB. Set `RUSTRADIOMICS_FFT_MIB` to specify a workspace budget in MiB per extraction.
+
+If the grid is too large and a direct calculation would exceed the work budget, the
+engine reports a memory error. Set `RUSTRADIOMICS_ALLOW_LONG_PAIRWISE=1` to allow the
+direct calculation anyway. It can take hours. To retain completed blocks across an
+interruption, set `RUSTRADIOMICS_PAIRWISE_DIR` to a private, writable directory dedicated
+to one job. Reuse it with the same inputs and build to resume. Remove it when done.
+
 ## Against PyRadiomics
 
 PyRadiomics 3.1.1.dev111 (commit `8ed5793`) and rustradiomics 1.1.0 (commit

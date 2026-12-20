@@ -9,6 +9,7 @@
 //! runs of length `m` and `n`) and the `m * n` pair terms are a contiguous
 //! multiply-accumulate against that weight vector.
 //!
+//! Dense regions use equivalent FFT correlations over the padded bounding box.
 //! Execution: CPU numerical work in float64, rayon over the first run of each run pair.
 //! Within one run pair the terms are added with four independent accumulators per sum and
 //! the block totals are added with Neumaier compensation in a fixed run order, so the result
@@ -17,6 +18,8 @@
 //!
 //! Status: done.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 use std::sync::Arc;
 
 use rayon::prelude::*;
@@ -25,6 +28,10 @@ use rustfft::{Fft, FftPlanner};
 
 use crate::features::geometry::arithmetic::NeumaierSum;
 use crate::features::geometry::mesh::Coordinates;
+use crate::features::geometry::pairwise::memory::budget;
+use crate::{Error, Result};
+
+mod memory;
 
 /// Accumulator lanes per sum: four 128-bit float64 registers, which measured fastest.
 const LANES: usize = 4;
@@ -135,66 +142,121 @@ fn block(inner: &[f64], outer: &[f64], weights: &[f64]) -> [f64; 3] {
 ///
 /// `coordinates` must be 3-D, in C order and without duplicates; `centered` has one value per
 /// voxel; `spacing` is per axis in (z, y, x) order.
-#[must_use]
-pub fn exact_inverse_distance_sums(
+fn exact_inverse_distance_sums(
     centered: &[f64],
     coordinates: &Coordinates,
     spacing: &[f64],
-) -> [f64; 3] {
+    checkpoint: Option<&Path>,
+) -> Result<[f64; 3]> {
     assert_eq!(coordinates.ndim(), 3, "pair sums are defined on 3-D grids");
     let runs = runs_of(coordinates);
     let (sz, sy, sx) = (spacing[0], spacing[1], spacing[2]);
-    let rows: Vec<[f64; 3]> = (0..runs.len())
-        .into_par_iter()
-        .map(|a| {
-            let first = runs[a];
-            let mut weight = NeumaierSum::new();
-            let mut moran = NeumaierSum::new();
-            let mut geary = NeumaierSum::new();
-            let mut add = |parts: [f64; 3]| {
-                weight.add(parts[0]);
-                moran.add(parts[1]);
-                geary.add(parts[2]);
+    let compute_row = |a: usize| {
+        let first = runs[a];
+        let mut weight = NeumaierSum::new();
+        let mut moran = NeumaierSum::new();
+        let mut geary = NeumaierSum::new();
+        let mut add = |parts: [f64; 3]| {
+            weight.add(parts[0]);
+            moran.add(parts[1]);
+            geary.add(parts[2]);
+        };
+        let mut kernel: Vec<f64> = Vec::new();
+        let real = |run: &Run| &centered[run.start..run.start + run.len];
+        // Pairs inside the run: offsets 1..len, reversed so a fixed outer voxel reads
+        // its weights contiguously.
+        if first.len > 1 {
+            let n = first.len;
+            kernel.clear();
+            kernel.extend((0..n - 1).map(|j| 1.0 / (sx * (n - 1 - j) as f64)));
+            add(triangle(real(&first), &kernel));
+        }
+        for second in &runs[a + 1..] {
+            let dz = (second.z - first.z) as f64 * sz;
+            let dy = (second.y - first.y) as f64 * sy;
+            let base = dz * dz + dy * dy;
+            // The longer run is the contiguous inner loop; the weights are symmetric.
+            let (inner, outer) = if first.len >= second.len {
+                (&first, second)
+            } else {
+                (second, &first)
             };
-            let mut kernel: Vec<f64> = Vec::new();
-            let real = |run: &Run| &centered[run.start..run.start + run.len];
-            // Pairs inside the run: offsets 1..len, reversed so a fixed outer voxel reads
-            // its weights contiguously.
-            if first.len > 1 {
-                let n = first.len;
-                kernel.clear();
-                kernel.extend((0..n - 1).map(|j| 1.0 / (sx * (n - 1 - j) as f64)));
-                add(triangle(real(&first), &kernel));
+            let (m, n) = (inner.len, outer.len);
+            let largest = outer.x + n as i64 - 1 - inner.x;
+            kernel.clear();
+            kernel.extend((0..m + n - 1).map(|j| {
+                let dx = (largest - j as i64) as f64 * sx;
+                1.0 / (base + dx * dx).sqrt()
+            }));
+            add(block(real(inner), real(outer), &kernel));
+        }
+        [weight.value(), moran.value(), geary.value()]
+    };
+    // A block is committed only after all of its rows finish. Reducing the same
+    // row totals in the same order preserves the uninterrupted result bit for bit.
+    let checkpoint = checkpoint.map(|dir| {
+        let mut key = DefaultHasher::new();
+        for row in coordinates.rows() {
+            row.hash(&mut key);
+        }
+        for value in spacing.iter().chain(centered) {
+            value.to_bits().hash(&mut key);
+        }
+        dir.join(format!("{:016x}", key.finish()))
+    });
+    let block_size = if checkpoint.is_some() {
+        256
+    } else {
+        runs.len().max(1)
+    };
+    let mut totals = [NeumaierSum::new(); 3];
+    for start in (0..runs.len()).step_by(block_size) {
+        let end = (start + block_size).min(runs.len());
+        let compute = || {
+            (start..end)
+                .into_par_iter()
+                .map(compute_row)
+                .collect::<Vec<_>>()
+        };
+        let rows = match checkpoint.as_deref() {
+            Some(dir) => saved_rows(dir, start, end, compute)
+                .map_err(|e| Error::Io(format!("Could not save or read pairwise progress: {e}")))?,
+            None => compute(),
+        };
+        for row in rows {
+            for (total, value) in totals.iter_mut().zip(row) {
+                total.add(value);
             }
-            for second in &runs[a + 1..] {
-                let dz = (second.z - first.z) as f64 * sz;
-                let dy = (second.y - first.y) as f64 * sy;
-                let base = dz * dz + dy * dy;
-                // The longer run is the contiguous inner loop; the weights are symmetric.
-                let (inner, outer) = if first.len >= second.len {
-                    (&first, second)
-                } else {
-                    (second, &first)
-                };
-                let (m, n) = (inner.len, outer.len);
-                let largest = outer.x + n as i64 - 1 - inner.x;
-                kernel.clear();
-                kernel.extend((0..m + n - 1).map(|j| {
-                    let dx = (largest - j as i64) as f64 * sx;
-                    1.0 / (base + dx * dx).sqrt()
-                }));
-                add(block(real(inner), real(outer), &kernel));
-            }
-            [weight.value(), moran.value(), geary.value()]
-        })
-        .collect();
-    let mut totals = [NeumaierSum::new(), NeumaierSum::new(), NeumaierSum::new()];
-    for row in &rows {
-        for (total, value) in totals.iter_mut().zip(row) {
-            total.add(*value);
         }
     }
-    [totals[0].value(), totals[1].value(), totals[2].value()]
+    Ok(totals.map(|sum| sum.value()))
+}
+
+// The worker scopes this directory to one segment of one verified input snapshot.
+// Persist raw float bits, including any non-finite intermediate value.
+fn saved_rows(
+    dir: &Path,
+    start: usize,
+    end: usize,
+    compute: impl FnOnce() -> Vec<[f64; 3]>,
+) -> std::io::Result<Vec<[f64; 3]>> {
+    let file = dir.with_extension(format!("{start}-{end}.json"));
+    if file.try_exists()? {
+        let bits: Vec<[u64; 3]> = serde_json::from_slice(&std::fs::read(file)?)?;
+        if bits.len() != end - start {
+            return Err(std::io::Error::other("incomplete pairwise checkpoint"));
+        }
+        return Ok(bits
+            .into_iter()
+            .map(|row| row.map(f64::from_bits))
+            .collect());
+    }
+    let rows = compute();
+    let bits: Vec<_> = rows.iter().map(|row| row.map(f64::to_bits)).collect();
+    let staged = file.with_extension("partial");
+    std::fs::write(&staged, serde_json::to_vec(&bits)?)?;
+    std::fs::rename(staged, file)?;
+    Ok(rows)
 }
 
 /// Smallest 5-smooth integer at least `n`.
@@ -225,7 +287,11 @@ fn fft_rows(rows: &mut [Complex<f64>], plan: &Arc<dyn Fft<f64>>) {
 
 /// Forward 3-D transform of `data` (`[pz][py][px]`, nonzero only in the leading
 /// `extent` corner) into the layout `[ky][kx][kz]`.
-fn fft3(data: Vec<Complex<f64>>, padded: [usize; 3], extent: [usize; 3]) -> Vec<Complex<f64>> {
+fn fft3(
+    data: Vec<Complex<f64>>,
+    padded: [usize; 3],
+    extent: [usize; 3],
+) -> Result<Vec<Complex<f64>>> {
     let [pz, py, px] = padded;
     let mut planner = FftPlanner::<f64>::new();
     let (plan_x, plan_y, plan_z) = (
@@ -268,7 +334,7 @@ fn fft3(data: Vec<Complex<f64>>, padded: [usize; 3], extent: [usize; 3]) -> Vec<
             }
         });
     // Transpose to [y][x][z] so the z transform runs over contiguous rows.
-    let mut turned = vec![Complex::new(0.0, 0.0); data.len()];
+    let mut turned = fft_buffer(data.len())?;
     turned
         .par_chunks_mut(px * pz)
         .enumerate()
@@ -281,7 +347,16 @@ fn fft3(data: Vec<Complex<f64>>, padded: [usize; 3], extent: [usize; 3]) -> Vec<
         });
     drop(data);
     fft_rows(&mut turned, &plan_z);
-    turned
+    Ok(turned)
+}
+
+fn fft_buffer(points: usize) -> Result<Vec<Complex<f64>>> {
+    let mut buffer = Vec::new();
+    buffer.try_reserve_exact(points).map_err(|_| {
+        Error::Memory("Spatial autocorrelation could not allocate its FFT workspace".into())
+    })?;
+    buffer.resize(points, Complex::new(0.0, 0.0));
+    Ok(buffer)
 }
 
 /// The three sums of [`exact_inverse_distance_sums`] from FFT correlations.
@@ -292,28 +367,21 @@ fn fft3(data: Vec<Complex<f64>>, padded: [usize; 3], extent: [usize; 3]) -> Vec<
 /// transform of `K` against the transforms of `m`, `c` and `c^2`, so no inverse transform is
 /// needed. `m + i c` and `c^2 + i K` share one complex transform each. The reduction runs in
 /// fixed slabs summed in order, so the result does not depend on the thread count.
-#[must_use]
-pub fn fft_inverse_distance_sums(
+fn fft_inverse_distance_sums(
     centered: &[f64],
     coordinates: &Coordinates,
     spacing: &[f64],
-) -> [f64; 3] {
-    assert_eq!(coordinates.ndim(), 3, "pair sums are defined on 3-D grids");
-    let mut low = [i64::MAX; 3];
-    let mut high = [i64::MIN; 3];
-    for row in coordinates.rows() {
-        for axis in 0..3 {
-            low[axis] = low[axis].min(row[axis]);
-            high[axis] = high[axis].max(row[axis]);
-        }
-    }
-    let extent: [usize; 3] = std::array::from_fn(|a| (high[a] - low[a] + 1) as usize);
-    let padded: [usize; 3] = std::array::from_fn(|a| smooth_size(2 * extent[a] - 1));
+    grid: &Grid,
+) -> Result<[f64; 3]> {
+    let Grid {
+        low,
+        extent,
+        padded,
+    } = *grid;
     let [pz, py, px] = padded;
     let total = pz * py * px;
-    let zero = Complex::new(0.0, 0.0);
-    let mut first = vec![zero; total];
-    let mut second = vec![zero; total];
+    let mut first = fft_buffer(total)?;
+    let mut second = fft_buffer(total)?;
     for (row, &value) in coordinates.rows().zip(centered) {
         let index = (((row[0] - low[0]) as usize * py) + (row[1] - low[1]) as usize) * px
             + (row[2] - low[2]) as usize;
@@ -343,10 +411,9 @@ pub fn fft_inverse_distance_sums(
                 }
             }
         });
-    let extent_first = extent;
     let (first, second) = (
-        fft3(first, padded, extent_first),
-        fft3(second, padded, [pz, py, px]),
+        fft3(first, padded, extent)?,
+        fft3(second, padded, [pz, py, px])?,
     );
     // Slab `y` holds frequencies (ky = y, kx, kz); the mirror is (-ky, -kx, -kz).
     let partial: Vec<[f64; 3]> = (0..py)
@@ -383,46 +450,92 @@ pub fn fft_inverse_distance_sums(
     let scale = 1.0 / total as f64;
     let (weight, moran, mixed) = (totals[0] * scale, totals[1] * scale, totals[2] * scale);
     // Ordered-pair sums halved to unordered, as the exact kernel returns.
-    [0.5 * weight, 0.5 * moran, mixed - moran]
+    Ok([0.5 * weight, 0.5 * moran, mixed - moran])
 }
 
-/// Pair-sum kernel choice: the FFT correlation when its padded box is much cheaper than the
-/// `n^2 / 2` pairs of the exact kernel, the exact run kernel otherwise (small or sparse ROIs).
-#[must_use]
+struct Grid {
+    low: [i64; 3],
+    extent: [usize; 3],
+    padded: [usize; 3],
+}
+
+impl Grid {
+    fn new(coordinates: &Coordinates) -> Self {
+        let mut low = [i64::MAX; 3];
+        let mut high = [i64::MIN; 3];
+        for row in coordinates.rows() {
+            for axis in 0..3 {
+                low[axis] = low[axis].min(row[axis]);
+                high[axis] = high[axis].max(row[axis]);
+            }
+        }
+        let extent = std::array::from_fn(|a| (high[a] - low[a] + 1) as usize);
+        let padded = extent.map(|n| smooth_size(2 * n - 1));
+        Self {
+            low,
+            extent,
+            padded,
+        }
+    }
+}
+
+// Two packed grids and the transpose buffer in fft3 coexist at peak.
+const BYTES_PER_POINT: usize = 3 * size_of::<Complex<f64>>();
+/// Direct pairs equivalent to one padded FFT point (calibrated by measurement).
+const FFT_COST_PER_POINT: u128 = 100;
+
+/// Limit direct work to the cost of the largest FFT that fits. A sparse mask with
+/// a huge bounding box must never silently fall back to trillions of direct pairs.
+fn use_fft(padded: [usize; 3], count: usize, budget: usize) -> Result<bool> {
+    let pairs = count as u128 * count.saturating_sub(1) as u128 / 2;
+    let points = padded.into_iter().fold(1usize, usize::saturating_mul);
+    let capacity = budget / BYTES_PER_POINT;
+    if pairs <= points.min(capacity) as u128 * FFT_COST_PER_POINT {
+        Ok(false)
+    } else if points <= capacity {
+        Ok(true)
+    } else {
+        Err(Error::Memory(format!(
+            "Spatial autocorrelation needs {} MiB for the padded FFT grid, above the {} MiB \
+             budget, and direct evaluation would require {pairs} pairs",
+            points.saturating_mul(BYTES_PER_POINT).div_ceil(1 << 20),
+            budget >> 20,
+        )))
+    }
+}
+
+/// Select the cheaper feasible kernel using the occupied box, not the image size.
 pub fn inverse_distance_sums(
     centered: &[f64],
     coordinates: &Coordinates,
     spacing: &[f64],
-) -> [f64; 3] {
-    let mut low = [i64::MAX; 3];
-    let mut high = [i64::MIN; 3];
-    for row in coordinates.rows() {
-        for axis in 0..3 {
-            low[axis] = low[axis].min(row[axis]);
-            high[axis] = high[axis].max(row[axis]);
-        }
+) -> Result<[f64; 3]> {
+    let grid = Grid::new(coordinates);
+    let allow_long = std::env::var("RUSTRADIOMICS_ALLOW_LONG_PAIRWISE").as_deref() == Ok("1");
+    let plan = use_fft(grid.padded, centered.len(), budget());
+    let result = match plan {
+        Ok(true) => fft_inverse_distance_sums(centered, coordinates, spacing, &grid),
+        Ok(false) => return exact_inverse_distance_sums(centered, coordinates, spacing, None),
+        Err(error) => Err(error),
+    };
+    if allow_long && matches!(result, Err(Error::Memory(_))) {
+        let dir = std::env::var_os("RUSTRADIOMICS_PAIRWISE_DIR");
+        return exact_inverse_distance_sums(
+            centered,
+            coordinates,
+            spacing,
+            dir.as_deref().map(Path::new),
+        );
     }
-    let padded: usize = (0..3)
-        .map(|a| smooth_size(2 * (high[a] - low[a] + 1) as usize - 1))
-        .product();
-    let pairs = centered.len() * centered.len() / 2;
-    if padded <= FFT_MAX_POINTS && padded * FFT_COST_PER_POINT < pairs {
-        fft_inverse_distance_sums(centered, coordinates, spacing)
-    } else {
-        exact_inverse_distance_sums(centered, coordinates, spacing)
-    }
+    result
 }
-
-/// Largest padded box (complex points) the FFT kernel may allocate: two arrays of 16 bytes.
-const FFT_MAX_POINTS: usize = 1 << 25;
-/// Exact-kernel pairs equivalent to one padded FFT point (calibrated by measurement).
-const FFT_COST_PER_POINT: usize = 100;
 
 #[cfg(test)]
 mod tests {
+    use crate::Error;
     use crate::features::geometry::mesh::Coordinates;
     use crate::features::geometry::pairwise::{
-        exact_inverse_distance_sums, fft_inverse_distance_sums,
+        BYTES_PER_POINT, Grid, exact_inverse_distance_sums, fft_inverse_distance_sums, use_fft,
     };
     use ndarray::{ArrayD, IxDyn};
 
@@ -460,8 +573,10 @@ mod tests {
             .map(|i| ((i * 37 % 101) as f64 - 50.0) * 0.5)
             .collect();
         let spacing = [2.5, 0.7, 0.9];
-        let fast = exact_inverse_distance_sums(&centered, &coordinates, &spacing);
-        let fft = fft_inverse_distance_sums(&centered, &coordinates, &spacing);
+        let fast = exact_inverse_distance_sums(&centered, &coordinates, &spacing, None).unwrap();
+        let fft =
+            fft_inverse_distance_sums(&centered, &coordinates, &spacing, &Grid::new(&coordinates))
+                .unwrap();
         let slow0 = direct(&centered, &coordinates, &spacing);
         for k in 0..3 {
             assert!(
@@ -475,6 +590,19 @@ mod tests {
                 (fast[k] - slow[k]).abs() <= 1e-11 * slow[k].abs(),
                 "{k}: {fast:?} {slow:?}"
             );
+        }
+    }
+
+    #[test]
+    fn workspace_bound_selects_fft_direct_or_refusal_without_overflow() {
+        let budget = 512 * BYTES_PER_POINT;
+        assert!(use_fft([8; 3], 400, budget).unwrap());
+        assert!(!use_fft([128; 3], 10, budget).unwrap());
+        for grid in [[8; 3], [usize::MAX; 3]] {
+            assert!(matches!(
+                use_fft(grid, 400, budget - 1),
+                Err(Error::Memory(_))
+            ));
         }
     }
 }

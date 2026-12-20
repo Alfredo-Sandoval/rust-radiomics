@@ -10,11 +10,8 @@
 //!
 //! Execution: CPU numerical work in float64. The centre-of-mass shift and integrated
 //! intensity are single-threaded compensated (Neumaier) sums. Moran's I and Geary's C
-//! evaluate every unordered voxel pair once, grouped by x-run with the weights shared per
-//! x offset ([`crate::features::geometry::pairwise`]; run totals are compensated and merged
-//! in a fixed order so the result does not depend on the thread count); the quadratic pass runs only when selected
-//! and is refused above [`MAX_PAIRWISE_VOXELS`] intensity-mask voxels. The float32 source
-//! splitting and Metal pair kernel of the Python module are not needed in float64.
+//! use either direct pair sums or equivalent FFT correlations. The choice depends on
+//! the occupied bounding box, estimated work and available memory.
 //! Input contract: image, intensity mask and morphology mask share one 3-D shape.
 //!
 //! Status: done (CentreOfMassShift, IntegratedIntensity, MoransI, GearysC).
@@ -37,60 +34,6 @@ pub const INTENSITY_MORPHOLOGY: [&str; 4] = [
     "MoransI",
     "GearysC",
 ];
-
-/// Moran's I and Geary's C sum over every voxel pair; 2^20 voxels are about 5.5e11 distinct
-/// pairs. Larger ROIs are refused before any feature work starts.
-pub const MAX_PAIRWISE_VOXELS: usize = 1 << 20;
-
-fn thousands(value: usize) -> String {
-    let digits = value.to_string();
-    let mut out = String::new();
-    for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-/// Refuse Moran's I or Geary's C when the intensity mask exceeds `limit` voxels.
-fn require_pairwise_admission_with(
-    features: &HashSet<&str>,
-    voxels: usize,
-    limit: usize,
-) -> Result<()> {
-    let mut selected: Vec<&str> = ["GearysC", "MoransI"]
-        .into_iter()
-        .filter(|name| features.contains(name))
-        .collect();
-    selected.sort_unstable();
-    if !selected.is_empty() && voxels > limit {
-        return Err(Error::InvalidInput(format!(
-            "{} require quadratic work for {} ROI voxels, above the {}-voxel limit for \
-             quadratic spatial autocorrelation; deselect them or use a smaller or coarser ROI",
-            selected.join(" and "),
-            thousands(voxels),
-            thousands(limit),
-        )));
-    }
-    Ok(())
-}
-
-/// Refuse Moran's I or Geary's C when the intensity mask exceeds the pair budget.
-///
-/// `features` are bare shape names; `voxels` counts the intensity mask after resegmentation.
-///
-/// # Errors
-///
-/// [`Error::InvalidInput`] naming the count and the limit.
-pub fn require_pairwise_admission(features: &[&str], voxels: usize) -> Result<()> {
-    require_pairwise_admission_with(
-        &features.iter().copied().collect(),
-        voxels,
-        MAX_PAIRWISE_VOXELS,
-    )
-}
 
 /// Distance between the geometric and the intensity-weighted centroids.
 ///
@@ -176,8 +119,7 @@ fn integrated_intensity(values: &[f64], mesh_context: &mut MeshGeometryContext<'
 
 /// Moran's I and/or Geary's C with inverse-Euclidean-distance weights.
 ///
-/// Every unordered pair is visited once ([`inverse_distance_sums`], rayon over x-runs of
-/// voxels) and the totals are doubled to give the ordered-pair sums. NaN for a constant
+/// The kernel returns unordered-pair totals. NaN for a constant
 /// intensity ROI or fewer than two intensity-mask voxels, where the weighted variance
 /// denominator is zero.
 fn spatial_autocorrelation(
@@ -185,7 +127,7 @@ fn spatial_autocorrelation(
     coordinates: &Coordinates,
     spacing: &[f64],
     names: &HashSet<&str>,
-) -> Vec<(&'static str, f64)> {
+) -> Result<Vec<(&'static str, f64)>> {
     let count = values.len();
     let nan = |names: &HashSet<&str>| {
         ["MoransI", "GearysC"]
@@ -195,16 +137,16 @@ fn spatial_autocorrelation(
             .collect::<Vec<_>>()
     };
     if count < 2 {
-        return nan(names);
+        return Ok(nan(names));
     }
     let reference = values[0];
     if values.iter().all(|v| *v == reference) {
-        return nan(names);
+        return Ok(nan(names));
     }
     let mean = compensated_sum(values) / count as f64;
     let centered: Vec<f64> = values.iter().map(|v| v - mean).collect();
     let denominator = compensated_sum(&centered.iter().map(|v| v * v).collect::<Vec<_>>());
-    let totals = inverse_distance_sums(&centered, coordinates, spacing);
+    let totals = inverse_distance_sums(&centered, coordinates, spacing)?;
     // Doubling turns unordered-pair totals into ordered ones.
     let total_weight = 2.0 * totals[0];
     let moran_numerator = 2.0 * totals[1];
@@ -230,16 +172,30 @@ fn spatial_autocorrelation(
             },
         ));
     }
-    out
+    Ok(out)
 }
 
-fn morphology_statistics_with(
+/// Compute selected intensity-dependent morphological features.
+///
+/// `image` is the intensity image, `intensity_mask` selects the voxels whose intensities
+/// enter weighted quantities and spatial autocorrelation, and `morphology_mask` the
+/// segmented shape used for mesh volume and the geometric centroid. `names` are bare names
+/// from [`INTENSITY_MORPHOLOGY`]. Returns `shape_<Name>` keys in the order of `names`.
+/// Moran's I and Geary's C are NaN for a constant intensity ROI or fewer than two
+/// intensity-mask voxels.
+///
+/// # Errors
+///
+/// [`Error::InvalidInput`] if shapes, dimensions, spacing or feature names are invalid, or a
+/// required mask is empty. [`Error::Memory`] if neither pairwise method fits the
+/// resource budget. [`Error::Execution`] if the
+/// intensity-weighted centroid is undefined or a result is not finite.
+pub fn morphology_statistics(
     image: &ArrayD<f64>,
     intensity_mask: &ArrayD<bool>,
     morphology_mask: &ArrayD<bool>,
     spacing: &[f64],
     names: &[&str],
-    limit: usize,
 ) -> Result<Features> {
     let requested: HashSet<&str> = names.iter().copied().collect();
     let mut unsupported: Vec<&str> = requested
@@ -258,7 +214,6 @@ fn morphology_statistics_with(
         return Ok(Vec::new());
     }
     let voxels = intensity_mask.iter().filter(|&&v| v).count();
-    require_pairwise_admission_with(&requested, voxels, limit)?;
     if image.shape() != intensity_mask.shape() || image.shape() != morphology_mask.shape() {
         return Err(Error::InvalidInput(
             "image and both masks must have the same shape".into(),
@@ -324,7 +279,7 @@ fn morphology_statistics_with(
             &intensity_coordinates,
             spacing,
             &pair_names,
-        ));
+        )?);
     }
     let mut seen = HashSet::new();
     Ok(names
@@ -339,38 +294,6 @@ fn morphology_statistics_with(
             (format!("shape_{name}"), value)
         })
         .collect())
-}
-
-/// Compute selected intensity-dependent morphological features.
-///
-/// `image` is the intensity image, `intensity_mask` selects the voxels whose intensities
-/// enter weighted quantities and spatial autocorrelation, and `morphology_mask` the
-/// segmented shape used for mesh volume and the geometric centroid. `names` are bare names
-/// from [`INTENSITY_MORPHOLOGY`]. Returns `shape_<Name>` keys in the order of `names`.
-/// Moran's I and Geary's C are NaN for a constant intensity ROI or fewer than two
-/// intensity-mask voxels.
-///
-/// # Errors
-///
-/// [`Error::InvalidInput`] if shapes, dimensions, spacing or feature names are invalid, a
-/// required mask is empty, or Moran's I or Geary's C is requested for more than
-/// [`MAX_PAIRWISE_VOXELS`] intensity-mask voxels. [`Error::Execution`] if the
-/// intensity-weighted centroid is undefined or a result is not finite.
-pub fn morphology_statistics(
-    image: &ArrayD<f64>,
-    intensity_mask: &ArrayD<bool>,
-    morphology_mask: &ArrayD<bool>,
-    spacing: &[f64],
-    names: &[&str],
-) -> Result<Features> {
-    morphology_statistics_with(
-        image,
-        intensity_mask,
-        morphology_mask,
-        spacing,
-        names,
-        MAX_PAIRWISE_VOXELS,
-    )
 }
 
 /// Engine entry point: compute the intensity-morphology features of a prepared input.

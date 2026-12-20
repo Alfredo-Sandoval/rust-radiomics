@@ -16,7 +16,7 @@ use crate::config::settings::DirectionalAggregation;
 use crate::contracts::results::ExtractionResult;
 use crate::contracts::types::{ExecutionMetadata, MapDtype, VoxelSink};
 use crate::contracts::validity::{accumulate_validity, empty_validity};
-use crate::features::{aggregation::resolved_aggregation, ivh, morphology};
+use crate::features::{aggregation::resolved_aggregation, ivh};
 use crate::numerics::runtime::{require_retained_capacity, zeroed_map};
 use crate::voxel::extraction::extract_scheduled;
 use crate::workflows::engine::delivery::{
@@ -359,14 +359,6 @@ fn run_prepared_at(
     }
     output.admit(voxels, settings.features.len())?;
     let roi_voxels = data.input.roi.iter().filter(|&&x| x).count();
-    if !voxel {
-        let requested: Vec<_> = settings
-            .features
-            .iter()
-            .filter_map(|k| k.strip_prefix("shape_"))
-            .collect();
-        morphology::require_pairwise_admission(&requested, roi_voxels)?;
-    }
     let lattice = settings
         .features
         .iter()

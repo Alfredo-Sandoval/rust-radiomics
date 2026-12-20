@@ -44,6 +44,50 @@ fn compute(phantom: &Phantom, settings: &Settings, names: &[&str]) -> Vec<(Strin
 /// IBSI rows are checked at the tolerance published with the reference value.
 /// Against mlx-radiomics float32 (rtol 3e-6, atol 2e-6 as in mlx's own shape tests).
 const MLX_RTOL: f64 = 3e-6;
+
+#[test]
+fn large_striped_volume_matches_inverse_distance_pair_counts() {
+    // More than 2^20 voxels. Alternating columns have zero mean and unit variance.
+    let dims = [65, 128, 128];
+    let phantom = Phantom {
+        image: HostArray::from(ArrayD::from_shape_fn(IxDyn(&dims), |i| {
+            if i[2] % 2 == 0 { -1_i16 } else { 1 }
+        })),
+        mask: HostArray::from(ArrayD::from_elem(IxDyn(&dims), 1_u8)),
+        spacing: vec![2.5, 0.75, 1.0],
+    };
+    let values = compute(
+        &phantom,
+        &Settings::default(),
+        &["shape_MoransI", "shape_GearysC"],
+    );
+    // For each absolute displacement, count ordered pairs by the overlap of two
+    // boxes. Only odd x displacements join columns with different intensities.
+    let mut weights = [0.0; 2];
+    for z in 0..dims[0] {
+        for y in 0..dims[1] {
+            for x in 0..dims[2] {
+                if x + y + z == 0 {
+                    continue;
+                }
+                let multiplicity = |n, d| if d == 0 { n } else { 2 * (n - d) };
+                let count =
+                    multiplicity(dims[0], z) * multiplicity(dims[1], y) * multiplicity(dims[2], x);
+                let distance =
+                    ((z as f64 * 2.5).powi(2) + (y as f64 * 0.75).powi(2) + (x as f64).powi(2))
+                        .sqrt();
+                weights[x % 2] += count as f64 / distance;
+            }
+        }
+    }
+    let [same, different] = weights;
+    let n = dims.iter().product::<usize>() as f64;
+    let moran = (same - different) / (same + different);
+    let geary = (n - 1.0) / n * 2.0 * different / (same + different);
+    assert_eq!(values.len(), 2);
+    assert!((values[0].1 - moran).abs() < 1e-10, "Moran: {values:?}");
+    assert!((values[1].1 - geary).abs() < 1e-10, "Geary: {values:?}");
+}
 const MLX_ATOL: f64 = 2e-6;
 /// MVEE area density: the 0.001 tolerance is sensitive to the stop step of the ellipsoid fit.
 const MLX_MVEE_AREA_RTOL: f64 = 5e-4;
