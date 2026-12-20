@@ -32,7 +32,8 @@ fn scratch(name: &str) -> PathBuf {
             .as_nanos()
     ));
     fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    // The form exports report: C:\... on Windows, not the verbatim \\?\C:\...
+    dunce::canonicalize(&dir).unwrap()
 }
 
 fn files() -> (PathBuf, PathBuf) {
@@ -238,9 +239,7 @@ fn report_structure_and_provenance_match_mlx_features_json() {
     );
     for (name, path) in rust["maps"].as_object().unwrap() {
         assert!(
-            path.as_str()
-                .unwrap()
-                .ends_with(&format!("maps/{name}.nii.gz")),
+            Path::new(path.as_str().unwrap()).ends_with(format!("maps/{name}.nii.gz")),
             "{name}"
         );
     }
@@ -618,9 +617,13 @@ fn outputs_may_not_alias_inputs_and_overlapping_runs_are_refused() {
     assert_eq!(fs::read(&copy_image).unwrap(), before);
     assert!(staging(&out).is_empty());
     // An overlapping run on the same directory holds the lock.
-    // The run takes an advisory lock on the output directory itself.
+    // The run takes an advisory lock on the output directory itself, or on Windows on a
+    // lock file in it.
     fs::create_dir_all(dir.join("locked")).unwrap();
+    #[cfg(not(windows))]
     let held = fs::File::open(dir.join("locked")).unwrap();
+    #[cfg(windows)]
+    let held = fs::File::create(dir.join("locked/.rustradiomics.lock")).unwrap();
     held.try_lock().unwrap();
     let error = export_files(
         &image,

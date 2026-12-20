@@ -780,7 +780,10 @@ def test_export_follows_symlink_before_parent_directory(tmp_path: Path, use_file
     target = tmp_path / "physical" / "child"
     target.mkdir(parents=True)
     alias = tmp_path / "alias"
-    alias.symlink_to(target, target_is_directory=True)
+    try:
+        alias.symlink_to(target, target_is_directory=True)
+    except OSError as error:  # Windows allows symlinks only in Developer Mode or as admin
+        pytest.skip(f"cannot create a symlink: {error}")
     destination = alias / ".." / "maps-out"
     settings = r.Settings(features=("firstorder_Mean",))
     if use_files:

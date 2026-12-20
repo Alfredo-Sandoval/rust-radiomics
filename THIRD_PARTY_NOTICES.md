@@ -310,7 +310,7 @@ The Python extension `rustradiomics._native` statically links the crates below, 
 dependencies of `radiomics-py` for the built target (from `cargo metadata`, locked in
 `Cargo.lock`), plus the in-repository `radiomics` crate (Apache-2.0). Where a crate offers
 several licenses, any one of them may be chosen; this distribution uses the MIT or
-Apache-2.0 option (so the 0BSD, Unlicense, BSL-1.0 and, for `miniz_oxide`, Zlib alternatives
+Apache-2.0 option (so the 0BSD, Unlicense, BSL-1.0, CC0-1.0, MIT-0 and, for `miniz_oxide`, Zlib alternatives
 are not relied on). Every license listed is permissive. Texts: [LICENSE](LICENSE)
 (Apache-2.0) and the full-license sections below. The Python distribution also
 depends on NumPy, which is installed separately and keeps its own license.
@@ -325,6 +325,7 @@ depends on NumPy, which is installed separately and keeps its own license.
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | Copyright (c) 2019 The Crossbeam Project Developers |
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | Copyright (c) 2019 The Crossbeam Project Developers |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | Copyright (c) 2019 The Crossbeam Project Developers |
+| dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | not stated in the crate's license file |
 | either | 1.19.0 | MIT OR Apache-2.0 | Copyright (c) 2015 |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | Copyright (c) 2016--2023 |
 | flate2 | 1.1.11 | MIT OR Apache-2.0 | Copyright (c) 2014-2026 Alex Crichton |

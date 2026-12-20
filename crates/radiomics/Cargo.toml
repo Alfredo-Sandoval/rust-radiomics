@@ -32,6 +32,7 @@ saphyr-parser = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 yaml_serde = "0.10.7"
+dunce = "1"
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }

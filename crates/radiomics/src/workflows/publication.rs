@@ -12,7 +12,8 @@
 //! Differences from mlx, all in process-level behavior rather than in file contents:
 //!
 //! - The output lock is `File::try_lock` on a read-only handle of the directory (an
-//!   `flock`), so it needs no lock file and is released when the handle closes.
+//!   `flock`), so it needs no lock file and is released when the handle closes. Windows
+//!   cannot lock a directory, so there it locks a hidden `.rustradiomics.lock` file in it.
 //! - mlx defers the default main-thread SIGTERM through publication and rollback. This
 //!   crate owns no signal handlers, so a terminating signal behaves as the host process
 //!   defines; `Drop` still removes staging on unwinding, and [`reclaim_stale_staging`]
@@ -54,11 +55,12 @@ pub fn resolve(path: &Path) -> PathBuf {
             other => normal.push(other.as_os_str()),
         }
     }
-    // Resolve the longest existing prefix, then append the not-yet-created rest.
+    // Resolve the longest existing prefix, then append the not-yet-created rest. dunce keeps
+    // Windows paths in their usual form (C:\...) instead of the verbatim \\?\C:\... form.
     let mut rest = Vec::new();
     let mut head = normal.clone();
     loop {
-        if let Ok(real) = head.canonicalize() {
+        if let Ok(real) = dunce::canonicalize(&head) {
             let mut result = real;
             result.extend(rest.iter().rev());
             return result;
@@ -89,7 +91,7 @@ pub struct OutputLock {
 /// holds the lock.
 pub fn output_lock(directory: &Path) -> Result<OutputLock> {
     let handle = fs::create_dir_all(directory)
-        .and_then(|()| File::open(directory))
+        .and_then(|()| lock_handle(directory))
         .map_err(|_| {
             Error::InvalidInput(format!("invalid output directory: {}", directory.display()))
         })?;
@@ -103,6 +105,27 @@ pub fn output_lock(directory: &Path) -> Result<OutputLock> {
             invalid(format!("invalid output directory: {}", directory.display()))
         }
     }
+}
+
+#[cfg(not(windows))]
+fn lock_handle(directory: &Path) -> std::io::Result<File> {
+    File::open(directory)
+}
+
+/// Windows can neither open nor lock a directory as a file, so the lock is a hidden file in
+/// it. The file stays: deleting it on release would let a waiting run and a new run each
+/// lock a different file.
+#[cfg(windows)]
+fn lock_handle(directory: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .attributes(FILE_ATTRIBUTE_HIDDEN)
+        .open(directory.join(".rustradiomics.lock"))
 }
 
 #[cfg(unix)]

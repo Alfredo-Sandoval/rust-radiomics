@@ -212,7 +212,8 @@ def test_output_indices_without_zeros_keep_scipy_leftovers() -> None:
     # SciPy writes only the first plane of `indices` when there is no zero element and
     # measures distances to the values left in the other planes.
     input = np.ones((4, 5, 3), dtype=np.uint8)
-    leftovers = np.arange(3 * 4 * 5 * 3, dtype=np.int32).reshape(3, 4, 5, 3) % 5
+    # astype: on Windows `% 5` returns np.intc, which SciPy rejects as not np.int32.
+    leftovers = (np.arange(3 * 4 * 5 * 3).reshape(3, 4, 5, 3) % 5).astype(np.int32)
     expected_indices = leftovers.copy()
     actual_indices = leftovers.copy()
     expected = scipy.distance_transform_edt(
